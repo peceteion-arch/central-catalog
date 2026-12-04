@@ -43,6 +43,15 @@
     </IfModule>
 </FilesMatch>
 
+# ── Headere de securitate pentru toate răspunsurile ──────────────────
+# Prezente și pentru erorile generate de Apache (404, 405, 500).
+# HSTS se adaugă doar pentru domeniul HTTPS de producție.
+<IfModule mod_headers.c>
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set Referrer-Policy "no-referrer"
+    Header always set X-Frame-Options "DENY"
+</IfModule>
+
 # Blochează accesul la fișiere cu nume ascunse (.git, .env, .htaccess).
 <Files ".htaccess">
     <IfModule mod_authz_core.c>

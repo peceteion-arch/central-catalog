@@ -27,7 +27,12 @@ class Response
     {
         $this->status  = $status;
         $this->payload = $payload;
-        $this->headers = array_merge(['Content-Type' => self::HEADER_JSON], $headers);
+        $this->headers = array_merge([
+            'Content-Type' => self::HEADER_JSON,
+            'X-Content-Type-Options' => 'nosniff',
+            'Referrer-Policy' => 'no-referrer',
+            'X-Frame-Options' => 'DENY',
+        ], $headers);
     }
 
     public static function json(array $payload, int $status = 200, array $headers = []): self

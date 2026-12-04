@@ -41,30 +41,34 @@ $base   = $config->get('base_path');
 // --- 2. Afișare / logare erori ---
 error_reporting(E_ALL);
 
-// Loguăm mereu în var/log (în afara public/).
-$logDir = $config->get('log_dir');
+// Loguăm în fișierul configurat.
+$logFile = $config->get('log_file');
+$logDir  = dirname($logFile);
+
 if (!is_dir($logDir) && !@mkdir($logDir, 0775, true) && !is_dir($logDir)) {
-    // Dacă nu ne putem crea logul, nu vom bloca API-ul.
+    // Dacă nu ne putem crea directorul de log, nu blocăm API-ul.
 } else {
     ini_set('log_errors', 'On');
-    ini_set('error_log', $config->get('log_file'));
+    ini_set('error_log', $logFile);
 }
 
 if ($env === 'production') {
-    // Nu expunem erori în răspuns.
     ini_set('display_errors', 'Off');
 } else {
     ini_set('display_errors', 'On');
 }
 
-set_exception_handler(function (\Throwable $t) use ($base, $logDir) {
-    // Loguăm detaliile în fișier; răspundem cu o placaj minim.
-    if (is_dir($logDir)) {
-        error_log(sprintf('[%s] %s: %s la %s:%d', date('c'), get_class($t), $t->getMessage(), $t->getFile(), $t->getLine()), 3, $base . '/var/log/app.log');
-    }
+set_exception_handler(function (\Throwable $t) {
+    // Loguăm detaliile; error_log folosește destinația configurată mai sus.
+    error_log(sprintf('%s: %s la %s:%d', get_class($t), $t->getMessage(), $t->getFile(), $t->getLine()));
 
-    http_response_code(500);
-    header('Content-Type: application/json; charset=utf-8');
+    if (!headers_sent()) {
+        http_response_code(500);
+        header('Content-Type: application/json; charset=utf-8');
+        header('X-Content-Type-Options: nosniff');
+        header('Referrer-Policy: no-referrer');
+        header('X-Frame-Options: DENY');
+    }
     echo json_encode(['status' => 'error', 'error' => 'Eroare internă.'], JSON_UNESCAPED_UNICODE);
 });
 

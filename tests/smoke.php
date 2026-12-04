@@ -197,6 +197,36 @@ check('router.404', function () {
 });
 
 // ─────────────────────────────────────────────────────────────────────
+// 7b. Headere de securitate prezente pe 404 / 405 / 500.
+// ─────────────────────────────────────────────────────────────────────
+echo "\n7b. Headere de securitate\n";
+
+check('security.headers-404', function () {
+    $resp = Response::notFound();
+    $h = $resp->getHeaders();
+    assert_eq($h['X-Content-Type-Options'], 'nosniff', 'nosniff pe 404');
+    assert_eq($h['Referrer-Policy'], 'no-referrer', 'no-referrer pe 404');
+    assert_eq($h['X-Frame-Options'], 'DENY', 'DENY pe 404');
+});
+
+check('security.headers-405', function () {
+    $resp = Response::methodNotAllowed();
+    $h = $resp->getHeaders();
+    assert_eq($h['X-Content-Type-Options'], 'nosniff', 'nosniff pe 405');
+    assert_eq($h['Referrer-Policy'], 'no-referrer', 'no-referrer pe 405');
+    assert_eq($h['X-Frame-Options'], 'DENY', 'DENY pe 405');
+});
+
+check('security.headers-500', function () {
+    // Simulăm un răspuns 500 ca în set_exception_handler.
+    $resp = new Response(500, ['status' => 'error', 'error' => 'Eroare internă.']);
+    $h = $resp->getHeaders();
+    assert_eq($h['X-Content-Type-Options'], 'nosniff', 'nosniff pe 500');
+    assert_eq($h['Referrer-Policy'], 'no-referrer', 'no-referrer pe 500');
+    assert_eq($h['X-Frame-Options'], 'DENY', 'DENY pe 500');
+});
+
+// ─────────────────────────────────────────────────────────────────────
 // 8. 405 pentru metodă nepermisă.
 // ─────────────────────────────────────────────────────────────────────
 echo "\n8. 405\n";

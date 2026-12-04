@@ -31,8 +31,12 @@ if (!in_array($appEnv, ['development', 'production'], true)) {
 $dbPath = getenv('DB_PATH');
 if ($dbPath === false || trim($dbPath) === '') {
     $dbPath = $baseDir . '/var/data/app.sqlite';
+} else {
+    // Adăugăm extensia numai dacă lipsește.
+    if (strtolower(substr($dbPath, -7)) !== '.sqlite') {
+        $dbPath .= '.sqlite';
+    }
 }
-$dbPath = rtrim($dbPath, '/\\') . '.sqlite';
 
 // Directorul de log-uri. În afara public/, scrie doar de către aplicație.
 $logDir = getenv('LOG_DIR');

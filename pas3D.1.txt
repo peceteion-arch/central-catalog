@@ -1,0 +1,106 @@
+PASUL 3D.1.1 — Corectarea problemelor identificate în fundația PHP + SQLite
+
+Lucrează exclusiv în repository-ul:
+E:\central-catalog
+
+Am inspectat implementarea publicată pe GitHub și am identificat următoarele probleme. Corectează-le fără să extinzi funcționalitatea proiectului.
+
+1. CONFIGURAREA CĂII SQLITE — CRITIC
+
+Fișier: config/app.php
+
+Problema:
+- Valoarea implicită este deja `var/data/app.sqlite`.
+- Codul adaugă ulterior obligatoriu încă o extensie `.sqlite`.
+- DB_PATH definit explicit în README produce aceeași problemă.
+
+Cerințe:
+- Calea implicită trebuie să fie exact `var/data/app.sqlite`.
+- DB_PATH trebuie acceptat atât cu extensia `.sqlite`, cât și fără ea.
+- Extensia trebuie adăugată numai dacă lipsește.
+- Nu modifica arbitrar alte extensii.
+- Nu transforma o cale absolută într-una relativă.
+- Păstrează compatibilitatea PHP 8.0.
+
+Adaugă teste pentru:
+- DB_PATH absent.
+- DB_PATH cu extensia `.sqlite`.
+- DB_PATH fără extensie.
+- verificarea că nu apare `.sqlite.sqlite`.
+
+2. LOGARE — CORECTAREA LOG_DIR
+
+Fișier: public/index.php
+
+Problema:
+- Directorul verificat este cel din LOG_DIR.
+- Destinația efectivă a logului este construită separat din `$base`.
+
+Cerințe:
+- Folosește exclusiv `log_file` din configurație pentru destinația logului.
+- Creează directorul configurat dacă este necesar.
+- Nu bloca API-ul dacă logarea nu este disponibilă.
+- Nu expune erorile interne clientului.
+- Nu introduce căi hardcodate.
+
+Adaugă teste pentru configurarea unui LOG_DIR personalizat și pentru comportamentul când directorul nu poate fi creat.
+
+3. SECURITATEA DEPLOYMENT-ULUI
+
+Fișier: README.md
+
+Elimină recomandarea de a publica întregul repository în document root ca alternativă simplă.
+
+Documentează clar următoarea regulă:
+- document root trebuie să indice exclusiv către directorul `public/`;
+- directoarele `src/`, `config/`, `database/`, `var/` și metadatele `.git/` trebuie să rămână în afara document root;
+- dacă hostingul nu permite document root personalizat, proiectul trebuie plasat astfel încât directoarele private să fie în afara `public_html`, iar numai conținutul `public/` să fie expus.
+
+Nu prezenta blocarea câtorva extensii prin FilesMatch drept protecție suficientă pentru publicarea repository-ului complet.
+
+4. HEADERE HTTP DE SECURITATE
+
+Fișier: public/index.php sau public/.htaccess
+
+Implementează headere potrivite pentru un API JSON:
+- X-Content-Type-Options: nosniff
+- Referrer-Policy: no-referrer
+- X-Frame-Options: DENY
+
+Nu adăuga CSP restrictiv fără justificare.
+Nu adăuga HSTS pentru mediul local; HSTS trebuie configurat numai pentru domeniul HTTPS de producție.
+Asigură-te că headerele sunt prezente inclusiv pentru răspunsurile 404, 405 și 500.
+
+5. TESTARE
+
+Extinde tests/smoke.php sau adaugă teste separate.
+
+Testează efectiv logica de configurare și comportamentul HTTP.
+Nu crea teste care doar reproduc manual rezultatul așteptat fără să execute logica reală.
+
+Verifică:
+- toate fișierele PHP cu PHP 8.0.30;
+- toate testele existente;
+- noile teste;
+- comportamentul endpointului /api/health;
+- răspunsurile 404 și 405;
+- headerele de securitate;
+- absența expunerii căilor interne în răspunsuri.
+
+Executabil PHP local:
+E:\RUN\php80\php.exe
+
+CONSTRÂNGERI:
+- Nu modifica proiectul E:\tvtester.
+- Nu introduce Composer, framework, MySQL, Redis sau alte servicii.
+- Nu implementa încă autentificare, utilizatori, tabele de business sau endpointul /api/scanner/sync.
+- Nu schimba structura arhitecturală aprobată.
+- Nu face commit și nu da push.
+
+La final, prezintă:
+1. Fișierele modificate.
+2. Explicația fiecărei corecții.
+3. Testele executate și rezultatele exacte.
+4. Orice problemă rămasă nerezolvată.
+
+Execută modificările, nu te limita la audit sau recomandări.

@@ -166,36 +166,49 @@ detalii interne.
 
 ### B. Alternativă dacă document root-ul nu poate fi schimbat
 
-Dacă cPanel nu permite schimbarea document root-ului pentru subdomeniul
-vostor, document root-ul va fi `public_html/central-catalog/` (radacina
-repetoare). Pentru a evita expunerea `src/`, `config/`, `database/`,
-`var/`:
+Document root-ul **nu trebuie niciodată** să indice la rădăcina
+repository-ului, iar publicarea întregului repository în document root
+este **nesigură**. Blocarea câtorva extensii (`.sqlite`, `.log`, `.env`)
+prin `FilesMatch` nu constituie o protecție suficientă — directoarele
+private trebuie plasate **fizic în afara document root**, nu doar
+mascate.
 
-1. În `public_html/central-catalog/.htaccess` (la **radacina**
-   repository-ului, nu în `public/`), adăugați:
+Dacă cPanel nu permite document root personalizat, plasați proiectul
+astfel încât directoarele private rămân în afara `public_html`, iar
+numai conținutul `public/` este expus:
 
-   ```
-   RewriteEngine On
-   # Oprește accesul la fișierele sensibile.
-   <FilesMatch "\.(sqlite|sql|log|env|ini)$">
-       Require all denied
-   </FilesMatch>
+```
+~/public_html/central-catalog/          <- document root (numai public)
+└── (conținut = conținutul directorului public/)
+~/apps/central-catalog/                 <- repository-ul complet (în afara public_html)
+├── src/  config/  database/  var/
+└── public/
+```
 
-   # Oprește accesul la directoare private.
-   <IfModule mod_dir.c>
-       Options -Indexes
-   </IfModule>
-
-   # Redirecție către public/ dacă document root nu permite direct.
-   RewriteCond %{REQUEST_FILENAME} !-f
-   RewriteCond %{REQUEST_URI} !^/public/
-   RewriteRule ^ public/$0 [L,QSA]
-   ```
+Practic: copiați conținutul lui `public/` în document root și păstrați
+repository-ul (cu `src/`, `config/`, `database/`, `var/` și `.git/`)
+în afara lui. Dacă hostingul are `Subdomains` sau un panou de tip
+cPanel/RunCloud cu document root configurabil, folosiți opțiunea (A)
+direct — este varianta preferată.
 
 2. Asigurați-vă că `var/data/` este **scriibil** de utilizatorul Apache
    (ex. `chown apache:apache var/data` sau `chmod 775 var/data`,
    conform politicilor de securitate ale cPanel).
 3. `var/log/` trebuie să fie și ea scriibilă pentru log.
+
+### Regula de aur: document root exclusiv pe `public/`
+
+- Document root-ul trebuie să indice **exclusiv** către directorul
+  `public/`.
+- Directoarele `src/`, `config/`, `database/`, `var/` și metadatele
+  `.git/` trebuie să rămână în afara document root.
+- Dacă hostingul nu permite document root personalizat, plasați
+  proiectul astfel încât directoarele private să fie în afara
+  `public_html`, iar **numai conținutul `public/`** să fie expus.
+- Mascarea câtorva extensii prin `FilesMatch` nu este o protecție
+  suficientă pentru publicarea repository-ului complet.
+- Baza SQLite și logurile nu ajung niciodată în document root, pentru
+  că `var/` este în afara lui.
 
 ### Permisiuni pentru `var/`
 
@@ -211,12 +224,13 @@ numele contului cPanel. Verificați prin `ps aux | grep httpd`.
 
 ### Baza de date în afara document root
 
-Regula de aur: **fișierul `.sqlite` nu trebuie să fie accesibil din
-browser.** În configurația implicită, `DB_PATH` este `var/data/app.sqlite`
-(sub `public_html/central-catalog/var/data/`). Dacă document root-ul este
-`public_html/central-catalog/` (radacina repetoare), fișierul este teoretic
-accesibil la `/var/data/app.sqlite` — de aceea regula (B) de mai sus
-oprește accesul la fișierele `.sqlite` prin `FilesMatch`.
+Fișierul `.sqlite` trebuie să fie în afara document root. În configurația
+implicită, `DB_PATH` este `var/data/app.sqlite` (în afara `public/`).
+Dacă document root-ul este `public_html/central-catalog/` (rădăcina
+repository-ului), fișierul este teoretic accesibil la
+`/var/data/app.sqlite` — de aceea **nu** este o practică recomandată.
+Folosiți exclusiv document root pe `public/` (opțiunea A) sau plasați
+repository-ul în afara `public_html` (opțiunea B).
 
 ## Ce NU este implementat încă
 
