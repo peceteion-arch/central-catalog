@@ -32,6 +32,7 @@ $dbPath = getenv('DB_PATH');
 if ($dbPath === false || trim($dbPath) === '') {
     $dbPath = $baseDir . '/var/data/app.sqlite';
 } else {
+    $dbPath = trim($dbPath);
     // Adăugăm extensia numai dacă lipsește.
     if (strtolower(substr($dbPath, -7)) !== '.sqlite') {
         $dbPath .= '.sqlite';

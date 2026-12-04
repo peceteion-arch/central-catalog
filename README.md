@@ -147,22 +147,20 @@ detalii interne.
 
 ## Configurare pe Namecheap / cPanel
 
-### A. Document root-ul pe `public/` (recomandat)
+### A. Document root-ul pe `public/` (singura varianta corectă)
 
-1. În cPanel, mergeți la **Files → File Manager** și mutați conținutul
-   proiectului într-un director sub `public_html/`, de ex.
-   `public_html/central-catalog/`.
-2. În același director, creați un fișier `.htaccess` cu conținutul
-   `public/.htaccess` **plus** un redirect către `public/`:
+Document root-ul trebuie să indice **exclusiv** către directorul `public/`.
+Directoarele `src/`, `config/`, `database/`, `var/` și metadatele `.git/` trebuie
+să rămână în afara document root — nu trebuie copiate sub `public_html/` și
+nu trebuie redirecționate printr-un fișier `.htaccess` în rădăcina repository-ului.
 
-   ```
-   RewriteEngine On
-   RewriteRule ^$ public/ [L]
-   ```
+1. Dacă cPanel permite document root personalizat (Subdomains sau opțiunea
+   „Document Root”), creați un subdomeniu (ex. `api.alea.ale.ro`) cu document
+   root indicat direct la directorul `public/` (ex. `public_html/central-catalog/public`).
 
-3. Alternativ, dacă cPanel permite **Subdomains** cu document root
-   custom, creați un subdomeniu (ex. `api.alea.ale.ro`) cu document
-   root indicat la directorul `public/` (ex. `public_html/central-catalog/public`).
+2. Nu mutați întregul repository sub `public_html` și nu folosiți un redirect
+   de la rădăcina repository-ului către `public/` — asta ar expune directoarele
+   private sub document root.
 
 ### B. Alternativă dacă document root-ul nu poate fi schimbat
 

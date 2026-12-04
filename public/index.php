@@ -108,7 +108,6 @@ $router->register('GET', '/api/health', function (Request $req) use ($dbAvailabl
 // --- 5. Dispatch ---
 $request = Request::fromGlobals();
 $response = $router->dispatch($request);
-
 // Headers.
 http_response_code($response->getStatus());
 foreach ($response->getHeaders() as $name => $value) {
