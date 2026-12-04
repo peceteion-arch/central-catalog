@@ -26,9 +26,25 @@ function Assert-Headers {
 function Get-Response {
     param($url, $method)
     try {
-        return Invoke-WebRequest -Uri $url -Method $method -UseBasicParsing -ErrorAction Stop
+        $res = Invoke-WebRequest -Uri $url -Method $method -UseBasicParsing -ErrorAction Stop
+        return $res
     } catch {
-        return $_.Exception.Response
+        # În PS 5.1, pentru 404/405, trebuie citit Stream-ul
+        if ($_.Exception.Response) {
+            $response = $_.Exception.Response
+            $reader = New-Object System.IO.StreamReader($response.GetResponseStream())
+            $body = $reader.ReadToEnd()
+            $reader.Close()
+            
+            # Reconstruim obiectul pentru a fi compatibil cu Assert-Json
+            $obj = [PSCustomObject]@{
+                StatusCode = [int]$response.StatusCode
+                Headers = $response.Headers
+                Content = $body
+            }
+            return $obj
+        }
+        return $null
     }
 }
 
@@ -56,10 +72,12 @@ try {
     $res = Get-Response "http://127.0.0.1:8080/inexistent" "GET"
     Assert-Status $res 404 "404"
     Assert-Headers $res "404"
+    if ($res.Content -notmatch '"error":') { Write-Host "  [FAIL] 404 - Missing JSON body"; $global:fail++ }
     
     $res = Get-Response "http://127.0.0.1:8080/api/health" "POST"
     Assert-Status $res 405 "405"
     Assert-Headers $res "405"
+    if ($res.Content -notmatch '"error":') { Write-Host "  [FAIL] 405 - Missing JSON body"; $global:fail++ }
     
 } finally {
     if ($serverPid -ne 0) { Stop-Process -Id $serverPid -Force }

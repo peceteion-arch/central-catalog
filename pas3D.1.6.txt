@@ -1,0 +1,57 @@
+**PASUL 3D.1.6 — CORECTAREA FINALĂ A TESTELOR DE INTEGRARE**
+
+Acționează ca un Senior PHP Developer. Inspectează codul actual din repository și corectează exclusiv lipsurile identificate în testele existente.
+
+**1. `tests/log-dir.php`**
+
+Testul trebuie să verifice integrarea reală dintre configurație, `public/index.php` și `Logger`.
+
+Cerințe:
+- Rulează `public/index.php` într-un proces PHP separat.
+- Configurează `LOG_DIR` prin variabila de mediu, nu prin apel direct la `Logger::configure()`.
+- Folosește căi absolute și executabilul PHP existent: `E:\RUN\php80\php.exe`.
+- Verifică dacă directorul configurat este creat și dacă aplicația scrie efectiv în fișierul de log.
+- Pentru un director imposibil de creat, verifică faptul că aplicația continuă execuția fără fatal error.
+- Verifică exit code-ul și un rezultat concret al execuției copilului.
+- Folosește `try/finally` pentru curățarea tuturor fișierelor temporare.
+- Nu duplica implementarea clasei Logger în test.
+
+**2. `tests/run-http-tests.ps1`**
+
+Păstrează pornirea serverului, polling-ul și oprirea în `finally`.
+
+Completează verificările:
+- GET `/api/health`: HTTP 200, JSON valid, `status=ok`, `database.available=true` și headerele de securitate.
+- Rută inexistentă: HTTP 404, JSON valid și headerele de securitate.
+- POST `/api/health`: HTTP 405, JSON valid și headerele de securitate.
+- Niciun răspuns lipsă sau test omis nu trebuie considerat PASS.
+- Verifică explicit corpul răspunsurilor, nu doar statusurile și headerele.
+
+**3. Test automat pentru HTTP 500**
+
+Nu introduce rute de test în `public/index.php` și nu modifica endpointurile de producție.
+
+Identifică o modalitate de testare izolată, folosind un fixture din `tests/`, care exercită handlerul real de excepții al aplicației. Dacă este necesară extragerea handlerului într-o clasă reutilizabilă, fă-o numai dacă păstrează exact comportamentul actual și este justificată tehnic.
+
+Verifică:
+- HTTP 500;
+- JSON valid cu mesaj generic;
+- headerele de securitate;
+- absența stack trace-ului, căilor locale și detaliilor interne din răspuns.
+
+Nu duplica handlerul în fixture și nu testa doar un obiect `Response(500)` construit artificial.
+
+**4. Verificare finală**
+
+Execută:
+- `tests/smoke.php`;
+- `tests/config-dbpath.php`;
+- `tests/log-dir.php`;
+- `tests/run-http-tests.ps1`;
+- lint pentru toate fișierele PHP.
+
+Nu modifica `E:\tvtester`, nu adăuga framework-uri sau dependențe și nu introduce rute de test în producție.
+
+Nu face commit și nu face push.
+
+La final, raportează fișierele modificate și rezultatele exacte ale fiecărui test. Nu declara etapa finalizată dacă un test este omis sau verifică doar superficial comportamentul.
