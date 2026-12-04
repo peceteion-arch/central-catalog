@@ -30,6 +30,7 @@ spl_autoload_register(function (string $class) use ($baseDir): void {
 use CentralCatalog\Support\Config;
 use CentralCatalog\Support\Logger;
 use CentralCatalog\Database\Connection;
+use CentralCatalog\Http\ExceptionHandler;
 use CentralCatalog\Http\Request;
 use CentralCatalog\Http\Response;
 use CentralCatalog\Http\Router;
@@ -51,19 +52,7 @@ if ($env === 'production') {
     ini_set('display_errors', 'On');
 }
 
-set_exception_handler(function (\Throwable $t) {
-    // Loguăm detaliile; error_log folosește destinația configurată mai sus.
-    error_log(sprintf('%s: %s la %s:%d', get_class($t), $t->getMessage(), $t->getFile(), $t->getLine()));
-
-    if (!headers_sent()) {
-        http_response_code(500);
-        header('Content-Type: application/json; charset=utf-8');
-        header('X-Content-Type-Options: nosniff');
-        header('Referrer-Policy: no-referrer');
-        header('X-Frame-Options: DENY');
-    }
-    echo json_encode(['status' => 'error', 'error' => 'Eroare internă.'], JSON_UNESCAPED_UNICODE);
-});
+set_exception_handler([ExceptionHandler::class, 'handle']);
 
 // --- 3. Conexiunea la baza de date ---
 $dbAvailable = true;
