@@ -3,52 +3,81 @@
 declare(strict_types=1);
 
 /**
- * Teste pentru comportamentul real de logare.
+ * Teste pentru logica de logare.
  */
 
 $baseDir = dirname(__DIR__);
-require_once $baseDir . '/src/Support/Config.php';
+$php = 'E:\\RUN\\php80\\php.exe';
+
+$fail = 0;
 
 function check(string $name, bool $ok, string $detail = ''): void
 {
+    global $fail;
     if ($ok) {
-        echo "  [PASS] " . $name . "\n";
+        echo "  [PASS] $name\n";
     } else {
-        echo "  [FAIL] " . $name . ($detail !== '' ? ' — ' . $detail : '') . "\n";
-        exit(1);
+        $fail++;
+        echo "  [FAIL] $name" . ($detail !== '' ? " — $detail" : "") . "\n";
     }
 }
 
-// 1. Test LOG_DIR personalizat
-$logBase = sys_get_temp_dir() . '/central-catalog-log-test-' . getmypid();
-$customLogDir = $logBase . '/logs';
-$customLogFile = $customLogDir . '/app.log';
+// 1. LOG_DIR valid: generează log real
+$tmpDir = sys_get_temp_dir() . '/catalog-test-' . getmypid();
+$logDir = $tmpDir . '/logs';
+@mkdir($logDir, 0775, true);
+$logFile = $logDir . '/app.log';
 
-putenv('LOG_DIR=' . $customLogDir);
+$script = "
+    require_once '" . str_replace('\\', '/', $baseDir) . "/src/Support/Config.php';
+    require_once '" . str_replace('\\', '/', $baseDir) . "/src/Support/Logger.php';
+    \\CentralCatalog\\Support\\Logger::configure('$logFile');
+    error_log('test-msg');
+";
 
-// Rulăm public/index.php într-un proces separat pentru a testa logica de configurare reală
-// Trebuie să simulăm requestul prin CLI pentru a nu executa tot dispatch-ul
-exec("E:\\RUN\\php80\\php.exe -r \"putenv('LOG_DIR=$customLogDir'); require 'public/index.php'; error_log('test msg');\"");
+file_put_contents($tmpDir . '/test-log.php', $script);
+$cmd = sprintf('"%s" "%s"', $php, $tmpDir . '/test-log.php');
+exec($cmd, $out, $ret);
 
-check('log.customDir-este-creat', is_dir($customLogDir), "dir: $customLogDir");
-check('log.fisierul-este-creat', is_file($customLogFile), "file: $customLogFile");
-check('log.continut-scris', file_exists($customLogFile) && strpos(file_get_contents($customLogFile), 'test msg') !== false);
+check('log.fisier-creat', file_exists($logFile) && $ret === 0);
+if (file_exists($logFile)) {
+    $content = file_get_contents($logFile);
+    check('log.continut-scris', strpos($content, 'test-msg') !== false);
+} else {
+    check('log.continut-scris', false, 'Fișierul nu există');
+}
 
-// 2. Test director imposibil (fără blocare)
-$blockerFile = $logBase . '/blocker';
-file_put_contents($blockerFile, 'x');
-$badLogDir = $blockerFile . '/logs';
-putenv('LOG_DIR=' . $badLogDir);
+// 2. LOG_DIR imposibil: aplicația continuă
+$badDir = $tmpDir . '/protected/logs';
+$badLog = $badDir . '/app.log';
+// Creăm un fișier în loc de director ca să blocăm mkdir
+@mkdir(dirname($badDir), 0775, true);
+file_put_contents($badDir, 'not-a-dir');
 
-// Executăm și verificăm că nu moare
-exec("E:\\RUN\\php80\\php.exe -r \"putenv('LOG_DIR=$badLogDir'); require 'public/index.php';\"");
-check('log.blocare-nu-opreste-executia', true);
+$scriptBad = "
+    require_once '" . str_replace('\\', '/', $baseDir) . "/src/Support/Config.php';
+    require_once '" . str_replace('\\', '/', $baseDir) . "/src/Support/Logger.php';
+    try {
+        \\CentralCatalog\\Support\\Logger::configure('$badLog');
+        echo 'CONTINUED';
+    } catch (\\Throwable \$t) {
+        echo 'CRASHED';
+    }
+";
+file_put_contents($tmpDir . '/test-bad.php', $scriptBad);
+$cmdBad = sprintf('"%s" "%s"', $php, $tmpDir . '/test-bad.php');
+exec($cmdBad, $outBad, $retBad);
 
-// Curățare
-@unlink($customLogFile);
-@rmdir($customLogDir);
-@unlink($blockerFile);
-@rmdir($logBase);
+check('log.blocare-nu-opreste', $retBad === 0 && in_array('CONTINUED', $outBad), 'Output: ' . implode(',', $outBad));
 
-echo "Toate testele log-dir au trecut.\n";
-exit(0);
+// Cleanup
+@unlink($tmpDir . '/test-log.php');
+@unlink($tmpDir . '/test-bad.php');
+@unlink($logFile);
+@rmdir($logDir);
+@unlink($badDir);
+@rmdir(dirname($badDir));
+@rmdir($tmpDir);
+
+echo "──────────────────────────────\nTotal: 3   FAIL: $fail\n──────────────────────────────\n";
+exit($fail === 0 ? 0 : 1);

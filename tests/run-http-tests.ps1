@@ -1,5 +1,6 @@
 $serverPid = 0
 $fail = 0
+$baseDir = "E:\central-catalog"
 
 function Assert-Status {
     param($res, $expected, $name)
@@ -22,48 +23,44 @@ function Assert-Headers {
     }
 }
 
+function Get-Response {
+    param($url, $method)
+    try {
+        return Invoke-WebRequest -Uri $url -Method $method -UseBasicParsing -ErrorAction Stop
+    } catch {
+        return $_.Exception.Response
+    }
+}
+
 try {
-    # Pornire server
-    $process = Start-Process -FilePath "E:\RUN\php80\php.exe" -ArgumentList "-S", "127.0.0.1:8080", "-t", "E:\central-catalog\public", "E:\central-catalog\public\index.php" -PassThru -WindowStyle Hidden
+    # 1. Pornire server
+    $process = Start-Process -FilePath "E:\RUN\php80\php.exe" -ArgumentList "-S", "127.0.0.1:8080", "-t", "$baseDir\public", "$baseDir\public\index.php" -PassThru -WindowStyle Hidden
     $serverPid = $process.Id
     
-    # Polling HTTP
-    $maxTries = 10
+    # 2. Polling
     $ready = $false
-    for ($i = 0; $i -lt $maxTries; $i++) {
-        if (Get-Process -Id $serverPid -ErrorAction SilentlyContinue) {
-            try {
-                $res = Invoke-WebRequest -Uri "http://127.0.0.1:8080/api/health" -Method Get -UseBasicParsing -ErrorAction Stop
-                if ($res.StatusCode -eq 200) { $ready = $true; break }
-            } catch { Start-Sleep -Seconds 1 }
-        }
+    for ($i = 0; $i -lt 10; $i++) {
+        try {
+            $res = Invoke-WebRequest -Uri "http://127.0.0.1:8080/api/health" -Method Get -UseBasicParsing -ErrorAction Stop
+            if ($res.StatusCode -eq 200) { $ready = $true; break }
+        } catch { Start-Sleep -Seconds 1 }
     }
     
     if (-not $ready) { Write-Host "Server failed to start"; exit 1 }
     
-    # A. GET /api/health
-    $res = Invoke-WebRequest -Uri "http://127.0.0.1:8080/api/health" -Method Get -UseBasicParsing -ErrorAction Continue
-    Assert-Status $res 200 "GET /api/health"
-    Assert-Headers $res "GET /api/health"
+    # Teste
+    $res = Get-Response "http://127.0.0.1:8080/api/health" "GET"
+    Assert-Status $res 200 "GET 200"
+    Assert-Headers $res "GET 200"
     
-    # B. 404
-    try {
-        Invoke-WebRequest -Uri "http://127.0.0.1:8080/inexistent" -Method Get -UseBasicParsing -ErrorAction Stop
-    } catch {
-        $res = $_.Exception.Response
-        Assert-Status $res 404 "404 Inexistent"
-        Assert-Headers $res "404 Inexistent"
-    }
+    $res = Get-Response "http://127.0.0.1:8080/inexistent" "GET"
+    Assert-Status $res 404 "404"
+    Assert-Headers $res "404"
     
-    # C. 405
-    try {
-        Invoke-WebRequest -Uri "http://127.0.0.1:8080/api/health" -Method POST -UseBasicParsing -ErrorAction Stop
-    } catch {
-        $res = $_.Exception.Response
-        Assert-Status $res 405 "405 POST /api/health"
-        Assert-Headers $res "405 POST /api/health"
-    }
-
+    $res = Get-Response "http://127.0.0.1:8080/api/health" "POST"
+    Assert-Status $res 405 "405"
+    Assert-Headers $res "405"
+    
 } finally {
     if ($serverPid -ne 0) { Stop-Process -Id $serverPid -Force }
 }
