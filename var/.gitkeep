@@ -1,0 +1,2 @@
+# Marker pentru commitarea structurii var/ — fișierele runtime (baze, log-uri)
+# se ignoră prin .gitignore.

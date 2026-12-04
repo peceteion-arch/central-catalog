@@ -1,0 +1,55 @@
+# ─────────────────────────────────────────────────────────────────────
+# Apache pentru hosting cPanel / Namecheap Shared
+#
+# Document root-ul recomandat: acest director public/.
+#  - Rewrite pentru toate rutele către index.php (front controller).
+#  - Accesul la fișierele publice existente este permis.
+#  - Nu este nevoie de modificări globale ale Apache.
+#
+# În mod normal, src/, config/, database/, var/ nu ajung sub document
+# root (ele stau lângă public/, nu în interiorul lui).
+# ─────────────────────────────────────────────────────────────────────
+
+# Permite mod_rewrite.
+<IfModule mod_rewrite.c>
+    Options -Indexes
+    RewriteEngine On
+
+    # 1. Dacă fișierul / directorul cerut există fizic, se servește direct.
+    RewriteCond %{REQUEST_FILENAME} -f [OR]
+    RewriteCond %{REQUEST_FILENAME} -d
+    RewriteRule ^ - [L]
+
+    # 2. Dacă este o cerere pentru un fișier fizic în public/, se servește.
+    RewriteCond %{REQUEST_FILENAME} !-f [OR]
+    RewriteCond %{REQUEST_FILENAME} !-d
+    RewriteRule ^ index.php [L]
+</IfModule>
+
+# În afara mod_rewrite, document root-ul trebuie să fie public/
+# (nu repository-ul). Fără mod_rewrite, nu putem face rewrite în mod
+# portabil — recomandăm să fie instalat.
+
+# ── Securitate de bază la nivel de fișier ─────────────────────────────
+<FilesMatch "\.(sqlite|sql|log|env)$">
+    # Nu trebuie să existe fișiere private în public/, dar
+    # dacă cineva pune, le blocăm din document root.
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
+# Blochează accesul la fișiere cu nume ascunse (.git, .env, .htaccess).
+<Files ".htaccess">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</Files>

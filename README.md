@@ -1,0 +1,239 @@
+# central-catalog — fundação backend PHP + SQLite
+
+Backend central pentru proiectul tvul: primește datele de la scannerul
+Python (`E:\tvtester`) prin HTTPS și le persistă într-o bază SQLite
+locală.
+
+> **Acest proiect este separat de scanner.** Nu are dependente la cod
+> PHP al scannerului și nu se commită în `peceteion-arch/tvul`.
+
+## Scop
+
+- Recepție, validare și stocare a payloadurilor de la scanner (în etapă
+  ulterioară — nu încă).
+- O fundație solidă (config, DB, HTTP) pentru etapele care vor veni.
+
+## Cerințe
+
+- PHP **8.0.30** (NTS x64) — orice build 8.0+ cu `pdo_sqlite` este OK.
+- SQLite **3.33+** cu extensiile `pdo_sqlite` și `sqlite3` active.
+- Nicio dependență externă (fără Composer, fără framework).
+
+Verificare rapidă:
+
+```powershell
+E:\RUN\php80\php.exe -v
+E:\RUN\php80\php.exe -m | findstr /i "pdo_sqlite sqlite3"
+```
+
+## Structura proiectului
+
+```
+central-catalog/
+├── public/
+│   ├── index.php          # Front controller (single entry point)
+│   └── .htaccess          # Rewrite + header de securitate pentru Apache
+├── src/
+│   ├── Database/
+│   │   └── Connection.php # PDO SQLite (foreign_keys ON)
+│   ├── Http/
+│   │   ├── Request.php    # Încapsularea cererii (metodă + cale + query)
+│   │   ├── Response.php   # Răspuns JSON (status + headers + payload)
+│   │   └── Router.php     # Înregistrare / dispatch rute
+│   └── Support/
+│       └── Config.php     # Încarcă config din config/app.php
+├── config/
+│   └── app.php            # Configurația (env, db_path, log_dir)
+├── database/
+│   └── migrations/        # Loc pentru migrații SQL viitoare (gol)
+├── var/                   # Rădăcină pentru artefactele runtime (în afara public/)
+├── tests/
+│   └── smoke.php          # Teste smoke CLI (10 verificări)
+├── .gitignore
+└── README.md
+```
+
+- `var/` este locul unde bazele de date locale și logurile ajung în
+  mod implicit. **Nicio cale din `var/` nu trebuie să fie accesibilă
+  din browser** (vezi „Document root pe cPanel” mai jos).
+- `src/`, `config/`, `database/` nu sunt sub document root.
+
+## Configurare locală
+
+Configurația se face prin `config/app.php` și se poate suprascrie cu
+variabile de mediu:
+
+| Variabilă   | Implicație                              |
+|-------------|-----------------------------------------|
+| `APP_ENV`   | `development` (default) sau `production` |
+| `DB_PATH`   | Calea bazei (default: `var/data/app.sqlite`) |
+| `LOG_DIR`   | Directorul de log (default: `var/log/`) |
+
+Exemplu de rulare locală cu mediul de producție și DB custom:
+
+```powershell
+$env:APP_ENV="production"; $env:DB_PATH="E:\central-catalog\var\data\app.sqlite"
+E:\RUN\php80\php.exe -S 127.0.0.1:8080 -t E:\central-catalog\public
+```
+
+## Rularea testelor
+
+```powershell
+cd E:\central-catalog
+E:\RUN\php80\php.exe tests\smoke.php
+```
+
+Rezultatul se afișează în console. `exit 0` = toate testele au trecut,
+`exit 1` = cel puțin o verificare a eșuat.
+
+Lint pentru toate fișierele PHP:
+
+```powershell
+Get-ChildItem -Path E:\central-catalog\src,E:\central-catalog\public,E:\central-catalog\config,E:\central-catalog\tests -Recurse -Filter *.php | ForEach-Object {
+    E:\RUN\php80\php.exe -l $_.FullName
+}
+```
+
+## Server local pentru verificare
+
+PHP-ul are un server integrat **pentru dezvoltare locală**. Nu îl
+folosi în producție:
+
+```powershell
+E:\RUN\php80\php.exe -S 127.0.0.1:8080 -t E:\central-catalog\public
+```
+
+Apoi verifici:
+
+```powershell
+Invoke-WebRequest http://127.0.0.1:8080/api/health -UseBasicParsing | Select -ExpandProperty Content
+# alege:
+curl http://127.0.0.1:8080/api/health
+```
+
+În producție folosești Apache (cPanel) — serverul PHP integrat nu este
+o soluție recomandată pentru servicii publicate.
+
+## Endpoint `/api/health`
+
+`GET /api/health`
+
+Verifică:
+1. configurarea se încarcă.
+2. baza de date SQLite este accesibilă.
+
+Răspuns în condiții de succes (HTTP 200):
+
+```json
+{
+    "status": "ok",
+    "service": "central-catalog",
+    "database": { "available": true },
+    "timestamp": "2026-12-04T00:00:00Z"
+}
+```
+
+Când baza nu este accesibilă (HTTP 503):
+
+```json
+{
+    "status": "error",
+    "error": "Baza de date nu este disponibilă."
+}
+```
+
+Răspunsurile **nu expun** calea absolută a bazei, stack trace sau
+detalii interne.
+
+## Configurare pe Namecheap / cPanel
+
+### A. Document root-ul pe `public/` (recomandat)
+
+1. În cPanel, mergeți la **Files → File Manager** și mutați conținutul
+   proiectului într-un director sub `public_html/`, de ex.
+   `public_html/central-catalog/`.
+2. În același director, creați un fișier `.htaccess` cu conținutul
+   `public/.htaccess` **plus** un redirect către `public/`:
+
+   ```
+   RewriteEngine On
+   RewriteRule ^$ public/ [L]
+   ```
+
+3. Alternativ, dacă cPanel permite **Subdomains** cu document root
+   custom, creați un subdomeniu (ex. `api.alea.ale.ro`) cu document
+   root indicat la directorul `public/` (ex. `public_html/central-catalog/public`).
+
+### B. Alternativă dacă document root-ul nu poate fi schimbat
+
+Dacă cPanel nu permite schimbarea document root-ului pentru subdomeniul
+vostor, document root-ul va fi `public_html/central-catalog/` (radacina
+repetoare). Pentru a evita expunerea `src/`, `config/`, `database/`,
+`var/`:
+
+1. În `public_html/central-catalog/.htaccess` (la **radacina**
+   repository-ului, nu în `public/`), adăugați:
+
+   ```
+   RewriteEngine On
+   # Oprește accesul la fișierele sensibile.
+   <FilesMatch "\.(sqlite|sql|log|env|ini)$">
+       Require all denied
+   </FilesMatch>
+
+   # Oprește accesul la directoare private.
+   <IfModule mod_dir.c>
+       Options -Indexes
+   </IfModule>
+
+   # Redirecție către public/ dacă document root nu permite direct.
+   RewriteCond %{REQUEST_FILENAME} !-f
+   RewriteCond %{REQUEST_URI} !^/public/
+   RewriteRule ^ public/$0 [L,QSA]
+   ```
+
+2. Asigurați-vă că `var/data/` este **scriibil** de utilizatorul Apache
+   (ex. `chown apache:apache var/data` sau `chmod 775 var/data`,
+   conform politicilor de securitate ale cPanel).
+3. `var/log/` trebuie să fie și ea scriibilă pentru log.
+
+### Permisiuni pentru `var/`
+
+Directorul `var/` trebuie să fie **scriibil** de procesul PHP:
+
+```bash
+chmod 775 var var/data var/log
+chown -R <user-apache>:<group-apache> var
+```
+
+Pe cPanel, utilizatorul Apache este de obicei `nobody`, `apache` sau
+numele contului cPanel. Verificați prin `ps aux | grep httpd`.
+
+### Baza de date în afara document root
+
+Regula de aur: **fișierul `.sqlite` nu trebuie să fie accesibil din
+browser.** În configurația implicită, `DB_PATH` este `var/data/app.sqlite`
+(sub `public_html/central-catalog/var/data/`). Dacă document root-ul este
+`public_html/central-catalog/` (radacina repetoare), fișierul este teoretic
+accesibil la `/var/data/app.sqlite` — de aceea regula (B) de mai sus
+oprește accesul la fișierele `.sqlite` prin `FilesMatch`.
+
+## Ce NU este implementat încă
+
+Această etapă nu include:
+
+- autentificare / Bearer token;
+- utilizatori, admini;
+- catalog de canale;
+- surse și streamuri;
+- endpoint-ul `/api/scanner/sync`;
+- procesare payload Python;
+- idempotency, scan ID;
+- playlist M3U, stream proxy, VOD/catch-up;
+- interfață web de administrare.
+
+Acestea sunt etape separate, după ce fundação se stabilește.
+
+## Licență
+
+Interne.

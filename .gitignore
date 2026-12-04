@@ -1,0 +1,13 @@
+# Baza de date locală — nu se commită niciodată.
+var/data/*.sqlite
+var/data/*.sqlite-journal
+var/data/*.sqlite-wal
+var/data/*.sqlite-shm
+
+# Log-uri.
+var/log/*.log
+var/log/*.log-*
+
+# Artefacte locale.
+*.phpunit.cache
+.phpunit.result.cache
