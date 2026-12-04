@@ -1,0 +1,113 @@
+# PASUL 3D.1.3 — FINALIZAREA TESTELOR REALE
+
+Repository: E:\central-catalog
+
+Am verificat GitHub. Corecțiile de producție sunt acum publicate și trebuie păstrate.
+
+NU rescrie:
+- config/app.php
+- public/index.php
+- public/.htaccess
+- src/Http/Response.php
+- README.md
+
+Aceste fișiere au primit corecțiile solicitate. Modifică-le numai dacă descoperi o eroare concretă demonstrabilă.
+
+Problemele rămase sunt exclusiv în testare.
+
+## 1. Repară tests/run-http-tests.ps1
+
+Serverul PHP integrat trebuie pornit cu front controller-ul configurat ca router script:
+
+E:\RUN\php80\php.exe -S 127.0.0.1:8080 -t E:\central-catalog\public E:\central-catalog\public\index.php
+
+Creează un script PowerShell robust:
+- pornește serverul;
+- verifică dacă procesul a pornit;
+- așteaptă disponibilitatea HTTP;
+- trimite cereri reale;
+- verifică rezultatele;
+- oprește serverul garantat în finally.
+
+Teste obligatorii:
+
+A. GET /api/health:
+- HTTP 200;
+- JSON valid;
+- status ok;
+- database.available = true;
+- cele trei headere de securitate.
+
+B. Rută inexistentă:
+- HTTP 404;
+- JSON valid;
+- cele trei headere.
+
+C. POST /api/health:
+- HTTP 405;
+- JSON valid;
+- cele trei headere.
+
+D. HTTP 500 controlat:
+- folosește un mecanism de test activ exclusiv în mediul de test;
+- nu introduce o rută publică activă în producție;
+- verifică status 500;
+- verifică JSON generic;
+- verifică headerele;
+- verifică lipsa căilor filesystem și a stack trace-ului.
+
+E. Verifică toate cele trei headere pentru fiecare răspuns.
+
+Nu folosi doar verificări vizuale sau Write-Host PASS fără assert și exit code corespunzător.
+
+## 2. Repară tests/log-dir.php
+
+Nu mai reproduce separat logica din public/index.php.
+
+Testează comportamentul real:
+- folosește configurația reală cu LOG_DIR personalizat;
+- verifică destinația efectivă a logului;
+- generează un mesaj de log de test și verifică fișierul rezultat;
+- testează un director imposibil de creat;
+- verifică faptul că aplicația nu se oprește când logarea eșuează.
+
+Nu folosi un test care declară PASS fără să verifice rezultatul.
+
+Izolează toate fișierele temporare și curăță-le.
+
+## 3. Integrează testele
+
+Comanda de testare trebuie să execute:
+- tests/smoke.php;
+- tests/config-dbpath.php;
+- tests/log-dir.php;
+- tests/run-http-tests.ps1.
+
+O singură comandă PowerShell trebuie să returneze exit code non-zero dacă oricare test eșuează.
+
+## 4. Verificare
+
+Execută efectiv:
+- toate testele;
+- testarea HTTP reală;
+- lint pentru toate fișierele PHP cu PHP 8.0.30.
+
+Nu declara succes dacă serverul HTTP nu a fost accesat efectiv.
+
+Verifică git diff și git status.
+
+CONSTRÂNGERI:
+- nu modifica E:\tvtester;
+- nu introduce framework sau dependențe;
+- nu implementa autentificare;
+- nu implementa endpointul /api/scanner/sync;
+- nu face commit și nu face push.
+
+Raport final:
+- fișiere modificate;
+- comenzile executate;
+- rezultatele exacte;
+- confirmarea testării HTTP;
+- orice problemă rămasă.
+
+EXECUTĂ modificările, nu te opri la audit.
