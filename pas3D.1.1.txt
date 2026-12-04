@@ -1,0 +1,157 @@
+# PASUL 3D.1.1 — EXECUȚIE ȘI REMEDIERE FUNDAȚIE PHP + SQLITE
+
+Acționează ca un senior PHP developer. Nu te limita la audit, explicații sau recomandări. Inspectează codul existent și execută modificările necesare.
+
+## 1. PROIECT
+
+Director exclusiv:
+E:\central-catalog
+
+PHP local:
+E:\RUN\php80\php.exe
+
+Versiune:
+PHP 8.0.30
+
+Repository GitHub:
+https://github.com/peceteion-arch/central-catalog
+
+Nu modifica în niciun fel:
+E:\tvtester
+
+## 2. PRIMA OPERAȚIUNE — INSPECTEAZĂ STAREA LOCALĂ
+
+Înainte de modificări:
+- inspectează toate fișierele relevante;
+- verifică dacă remedierile solicitate anterior există deja local;
+- verifică `git status`;
+- nu suprascrie modificări locale existente fără să le înțelegi;
+- nu presupune că versiunea locală este identică cu GitHub.
+
+Continuă cu implementarea indiferent dacă găsești modificări parțiale.
+
+## 3. CORECTAREA CĂII SQLITE — CRITIC
+
+Fișier: `config/app.php`
+
+Problema identificată:
+- valoarea implicită conține deja `app.sqlite`;
+- codul adaugă necondiționat încă o extensie `.sqlite`;
+- DB_PATH configurat explicit poate produce aceeași problemă.
+
+Cerințe:
+- valoarea implicită trebuie să fie `var/data/app.sqlite`;
+- acceptă DB_PATH cu extensia `.sqlite`;
+- acceptă DB_PATH fără extensie și adaugă extensia numai în acest caz;
+- nu dubla extensia;
+- păstrează căile absolute;
+- nu transforma căile absolute în căi relative;
+- validează tipurile și valorile fără să introduci incompatibilități PHP 8.0.
+
+Scrie teste reale pentru toate cazurile.
+
+## 4. CORECTAREA LOG_DIR
+
+Fișiere:
+- `config/app.php`
+- `public/index.php`
+
+Problema:
+Destinația efectivă a logului nu respectă întotdeauna `LOG_DIR`.
+
+Cerințe:
+- destinația logului trebuie derivată din configurația efectivă `log_file`;
+- elimină orice cale hardcodată care ignoră configurația;
+- creează directorul configurat dacă este necesar;
+- dacă logarea nu este disponibilă, API-ul trebuie să continue să răspundă fără să expună detalii interne;
+- nu introduce căi hardcodate alternative.
+
+Testează un LOG_DIR personalizat și situația în care directorul nu poate fi creat.
+
+## 5. HEADERE HTTP DE SECURITATE
+
+Implementează headerele:
+- `X-Content-Type-Options: nosniff`
+- `Referrer-Policy: no-referrer`
+- `X-Frame-Options: DENY`
+
+Cerințe:
+- prezente pentru răspunsurile normale;
+- prezente pentru 404;
+- prezente pentru 405;
+- prezente pentru 500;
+- implementare compatibilă PHP 8.0 și Apache/cPanel.
+
+Nu introduce CSP restrictiv fără justificare.
+Nu introduce HSTS în mediul local. HSTS poate fi configurat separat pentru domeniul HTTPS de producție.
+
+## 6. DEPLOYMENT — CORECTAREA DOCUMENTAȚIEI
+
+Fișier: `README.md`
+
+Elimină recomandarea de publicare a întregului repository în document root cu protecție doar prin FilesMatch.
+
+Documentează explicit:
+- document root trebuie să indice exclusiv către `public/`;
+- `src/`, `config/`, `database/`, `var/` și `.git/` trebuie să rămână în afara document root;
+- dacă hostingul nu permite document root personalizat, repository-ul trebuie amplasat în afara `public_html`, iar numai conținutul directorului `public/` trebuie expus.
+
+Nu prezenta blocarea unor extensii prin FilesMatch ca protecție suficientă pentru publicarea repository-ului complet.
+
+## 7. TESTE
+
+Extinde testele existente sau creează teste separate, fără framework și fără dependențe inutile.
+
+Execută efectiv:
+1. lint pentru fiecare fișier PHP;
+2. toate testele existente;
+3. noile teste de configurare SQLite;
+4. testele LOG_DIR;
+5. testele HTTP;
+6. `/api/health`;
+7. 404;
+8. 405;
+9. verificarea headerelor pentru fiecare răspuns;
+10. verificarea că erorile interne și căile filesystem nu sunt expuse clientului.
+
+Folosește executabilul:
+`E:\RUN\php80\php.exe`
+
+Nu declara teste trecute dacă nu le-ai executat efectiv.
+
+## 8. CONSTRÂNGERI
+
+- Nu introduce Composer.
+- Nu introduce framework.
+- Nu introduce MySQL, Redis, Docker sau servicii externe.
+- Nu implementa încă autentificare.
+- Nu implementa utilizatori sau tabele de business.
+- Nu implementa încă `/api/scanner/sync`.
+- Nu schimba arhitectura aprobată.
+- Nu modifica scannerul Python.
+- Nu face commit.
+- Nu face push.
+- Nu modifica fișiere care nu au legătură cu acest pas.
+
+## 9. VERIFICARE FINALĂ OBLIGATORIE
+
+După implementare:
+- rulează toate testele;
+- rulează lint pentru toate fișierele PHP;
+- inspectează din nou codul modificat;
+- verifică dacă nu ai introdus regresii;
+- verifică `git diff`;
+- verifică `git status`.
+
+Raportul final trebuie să conțină:
+1. Fișierele modificate.
+2. Problemele găsite inițial.
+3. Corecția aplicată pentru fiecare problemă.
+4. Comenzile exacte de testare executate.
+5. Rezultatele exacte ale testelor.
+6. Rezultatul lint.
+7. Orice problemă rămasă.
+8. Confirmarea explicită că nu ai făcut commit și push.
+
+IMPORTANT:
+Execută modificările acum. Nu te opri după audit și nu cere aprobarea pentru fiecare fișier.
