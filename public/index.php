@@ -28,6 +28,7 @@ spl_autoload_register(function (string $class) use ($baseDir): void {
 });
 
 use CentralCatalog\Support\Config;
+use CentralCatalog\Support\Logger;
 use CentralCatalog\Database\Connection;
 use CentralCatalog\Http\Request;
 use CentralCatalog\Http\Response;
@@ -42,15 +43,7 @@ $base   = $config->get('base_path');
 error_reporting(E_ALL);
 
 // Loguăm în fișierul configurat.
-$logFile = $config->get('log_file');
-$logDir  = dirname($logFile);
-
-if (!is_dir($logDir) && !@mkdir($logDir, 0775, true) && !is_dir($logDir)) {
-    // Dacă nu ne putem crea directorul de log, nu blocăm API-ul.
-} else {
-    ini_set('log_errors', 'On');
-    ini_set('error_log', $logFile);
-}
+Logger::configure($config->get('log_file'));
 
 if ($env === 'production') {
     ini_set('display_errors', 'Off');
