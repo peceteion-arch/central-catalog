@@ -1,0 +1,69 @@
+PASUL 3D.1.8 — CORECTAREA AMPLASĂRII FIXTURE-URILOR DE TEST
+
+Lucrează ca un senior PHP developer, din rădăcina proiectului E:\central-catalog.
+Execută direct, fără să ceri confirmări intermediare.
+
+CONTEXT
+Testele tests/log-dir.php și tests/test-500.php folosesc fixture-uri la:
+  tests/fixtures/log-probe.php
+  tests/fixtures/http500.php
+Fixture-urile se află acum în tests/ și trebuie mutate. Fixture-urile folosesc
+dirname(__DIR__, 2) pentru rădăcina proiectului, corect doar din tests/fixtures/.
+
+1. MODIFICĂRI OBLIGATORII
+a) Creează directorul tests\fixtures dacă nu există.
+b) Mută (Move-Item, NU git mv; nu pune nimic în stage):
+   - tests\log-probe.php -> tests\fixtures\log-probe.php
+   - tests\http500.php   -> tests\fixtures\http500.php
+c) Nu duplica fixture-urile și nu lăsa copii în tests\.
+d) Verifică (fără să modifici dacă sunt deja corecte):
+   - tests\log-dir.php folosește $baseDir . '/tests/fixtures/log-probe.php'
+   - tests\test-500.php folosește $baseDir . '/tests/fixtures/http500.php'
+   - ambele fixture-uri rezolvă rădăcina prin dirname(__DIR__, 2)
+   Dacă una dintre aceste căi este greșită, corecteaz-o minimal.
+
+2. TESTE OBLIGATORII (din E:\central-catalog, exact aceste comenzi)
+  E:\RUN\php80\php.exe tests\log-dir.php
+  E:\RUN\php80\php.exe tests\test-500.php
+  powershell -ExecutionPolicy Bypass -File tests\run-http-tests.ps1
+  E:\RUN\php80\php.exe tests\smoke.php
+  E:\RUN\php80\php.exe tests\config-dbpath.php
+Apoi lint pentru TOATE fișierele .php (inclusiv tests\fixtures\):
+  Get-ChildItem -Recurse -Filter *.php | Where-Object { $_.FullName -notmatch '\\\.git\\' } | ForEach-Object { E:\RUN\php80\php.exe -l $_.FullName }
+
+3. CRITERII DE ACCEPTARE
+- log-dir.php verifică efectiv că aplicația (public/index.php) creează directorul
+  de log și scrie mesajul de test.
+- test-500.php apelează handlerul real ExceptionHandler prin HTTP și verifică un
+  răspuns 500 generic.
+- Răspunsul 500 nu expune mesajul excepției, căi locale sau detalii interne.
+- Detaliile excepției ajung în logul configurat.
+- Testele își curăță procesele (php -S), fișierele temporare și variabilele de mediu.
+  După rulare verifică explicit: niciun proces php -S rămas, niciun director
+  temporar cc-* / catalog-logdir-* în %TEMP%, var\ neatins.
+- Nu modifica logica de producție dacă nu identifici un defect real.
+
+4. SITUAȚIE CUNOSCUTĂ: smoke.php / db.foreign-keys
+Pe PHP 8.1+ testul db.foreign-keys pică, deoarece PDO SQLite returnează int, iar
+Connection::isForeignKeysEnabled() compară cu '1' (string). Pe PHP 8.0 ar trebui
+să treacă. Rulează smoke.php și raportează rezultatul real.
+- Dacă trece: nu modifica nimic în src\.
+- Dacă pică la db.foreign-keys: NU modifica src\Database\Connection.php. Raportează
+  eșecul și propune (fără să aplici) fix-ul:
+  return (int) ($row['foreign_keys'] ?? 0) === 1;
+
+5. RESTRICȚII
+- Nu modifica E:\tvtester.
+- Nu adăuga framework-uri sau dependențe.
+- Nu modifica autentificarea, sincronizarea sau schema bazei de date.
+- NU face commit și NU da push.
+- Nu modifica alte fișiere în afara celor strict necesare.
+
+6. RAPORT FINAL (format obligatoriu)
+1. Fișierele mutate și modificate.
+2. Comenzile exacte executate.
+3. Rezultatul fiecărui test, separat (exit code + PASS/FAIL, pentru PowerShell
+   numărul de verificări reușite).
+4. Orice eroare rămasă.
+5. Rezultatul verificărilor de curățare (procese, fișiere temporare, mediu).
+Nu declara etapa finalizată dacă vreun test eșuează. Spune explicit ce a eșuat.
