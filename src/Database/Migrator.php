@@ -56,8 +56,7 @@ class Migrator
         $this->connection->getPdo()->exec("
             CREATE TABLE IF NOT EXISTS {$this->migrationTable} (
                 version TEXT PRIMARY KEY,
-                applied_at TEXT NOT NULL DEFAULT (datetime('now', 'utc')),
-                description TEXT
+                applied_at TEXT NOT NULL DEFAULT (datetime('now', 'utc'))
             )
         ");
     }
@@ -74,12 +73,16 @@ class Migrator
     private function discoverMigrations(): array
     {
         if (!is_dir($this->migrationsDir)) {
-            return [];
+            throw new RuntimeException("Directorul de migrații nu există: {$this->migrationsDir}");
+        }
+
+        if (!is_readable($this->migrationsDir)) {
+            throw new RuntimeException("Directorul de migrații nu poate fi citit: {$this->migrationsDir}");
         }
 
         $files = glob($this->migrationsDir . DIRECTORY_SEPARATOR . '*.sql');
         if ($files === false) {
-            return [];
+            throw new RuntimeException("Nu pot citi fișierele SQL din directorul de migrații: {$this->migrationsDir}");
         }
 
         $migrations = [];
@@ -108,8 +111,8 @@ class Migrator
 
             $pdo->exec($sql);
 
-            $stmt = $pdo->prepare("INSERT INTO {$this->migrationTable} (version, description) VALUES (:version, :description)");
-            $stmt->execute([':version' => $version, ':description' => $version]);
+            $stmt = $pdo->prepare("INSERT INTO {$this->migrationTable} (version) VALUES (:version)");
+            $stmt->execute([':version' => $version]);
 
             $pdo->commit();
         } catch (\Throwable $e) {

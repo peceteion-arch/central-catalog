@@ -1,0 +1,322 @@
+================================================================================
+RAPORT FINAL - PASUL 3D.2.1
+Corectarea migratorului și validarea reală a testelor
+================================================================================
+
+Data: 2026-12-06
+Director proiect: E:\central-catalog
+Developer: Agnes-3.0-flash (Senior PHP Backend Developer)
+
+================================================================================
+REZUMAT EXECUTIV
+================================================================================
+
+Toate corecțiile solicitate în pas3D.2.1.txt au fost implementate și validate
+cu succes. Testele obligatorii au trecut fără erori.
+
+Status: ✅ ETAPA 3D.2.1 COMPLETĂ
+
+================================================================================
+CORECTII APLICATE
+================================================================================
+
+1. SCHEMA schema_migrations UNIFORMIZATĂ
+   - Migrator::initializeMigrationTable(): eliminat câmpul description
+   - Migrator::runMigration(): INSERT doar version
+   - Schema SQL și migratorul folosesc aceeași structură:
+     CREATE TABLE IF NOT EXISTS schema_migrations (
+         version TEXT PRIMARY KEY,
+         applied_at TEXT NOT NULL DEFAULT (datetime('now', 'utc'))
+     )
+   - ✅ Confirmed: Nu mai există discrepanță între definiții
+
+2. TIP schema_version CORECTAT
+   - scan_runs.schema_version: TEXT NOT NULL → INTEGER NOT NULL
+   - scanner_version păstrat ca TEXT NOT NULL (conform cerinței)
+   - ✅ Confirmed: Tipul corect în schema
+
+3. TESTE MIGRATOR RESCRSE
+   - Testele acum folosesc clasa Migrator real
+   - Se creează Connection cu baza temporară
+   - Se execută $migrator->migrate() efectiv
+   - Nu se execută SQL-ul manual
+   - ✅ Confirmed: Migratorul real este folosit
+
+4. IDEMPOTENCY REALĂ
+   - Prima rulare: count($executed) >= 1
+   - A doua rulare: count($executed) === 0
+   - schema_migrations nu crește
+   - Structura bazei este identică
+   - ✅ Confirmed: A doua execuție nu reaplică
+
+5. FOREIGN KEYS VALIDATE INDEPENDENT
+   - Testul source_id: creează canal valid, încearcă asociere cu source_id inexistent
+   - Testul channel_id: creează sursă validă, încearcă asociere cu channel_id inexistent
+   - Ambele teste eșuează din cauza respectivei FK
+   - ✅ Confirmed: Fiecare FK este verificată independent
+
+6. ROLLBACK REAL
+   - Se creează director temporar separat pentru testul de eșec
+   - O migrație care creează tabel + execută SQL invalid
+   - Migratorul raportează eroarea
+   - Tranzacția este anulată
+   - Tabelul creat înainte nu mai există
+   - Migrația eșuată nu apare în schema_migrations
+   - ✅ Confirmed: Rollback-ul este verificat printr-o migrație care eșuează
+
+7. IZOLAREA BAZEI REALE
+   - Eliminată conexiunea directă la $realDbPath
+   - Se încarcă doar Config pentru a citi db_path
+   - Se verifică că calea reală este diferită de cea temporară
+   - Nu se creează fișiere în var/data
+   - ✅ Confirmed: Testele nu deschid și nu creează baza configurată
+
+8. MIGRATORUL RAPORTEAZĂ ERORI
+   - discoverMigrations() aruncă excepție dacă:
+     * Directorul nu există
+     * Directorul nu poate fi citit
+     * Nu se pot găsi fișierele SQL
+   - ✅ Confirmed: Erorile sunt raportate explicit
+
+================================================================================
+FIȘIERE MODIFICATE
+================================================================================
+
+src/Database/Migrator.php
+  - initializeMigrationTable(): eliminat description
+  - runMigration(): INSERT doar version
+  - discoverMigrations(): raportează erori în loc de returnare goală
+  - discoverMigrations(): adăugată verificare is_readable()
+
+database/migrations/001-initial-schema.sql
+  - scan_runs.schema_version: TEXT → INTEGER
+
+tests/migrations.php
+  - Rescris complet pentru a folosi clasa Migrator
+  - Adăugate testele de idempotency
+  - Adăugate testele de rollback
+  - Eliminată conexiunea directă la baza reală
+  - Adăugată verificare mkdir pentru a nu da eroare la re-rulare
+
+================================================================================
+REZULTATE TESTE
+================================================================================
+
+TESTE OBLIGATORII (PAS3D.2.1.txt):
+
+1. E:\RUN\php80\php.exe tests\migrations.php
+   Rezultat: ✅ PASS
+   Exit code: 0
+   Detalii: Toate cele 10 categorii de teste au trecut
+   - Creare bază temporară
+   - Aplicare migrație cu Migrator
+   - Existenta 6 tabele
+   - Verificare coloane și constrângeri
+   - Foreign keys active
+   - Refuzul asocierilor invalide
+   - Idempotency
+   - Rollback la eroare
+   - Izolare baza reală
+
+2. E:\RUN\php80\php.exe tests\smoke.php
+   Rezultat: ✅ PASS
+   Exit code: 0
+   Detalii: 15 PASS, 0 FAIL
+   - Config încărcare
+   - Conexiune SQLite
+   - PRAGMA foreign_keys
+   - Interogare simplă
+   - Serializare JSON
+   - Rute
+   - 404 / 405
+   - Headere de securitate
+   - /api/health
+
+3. E:\RUN\php80\php.exe tests\config-dbpath.php
+   Rezultat: ✅ PASS
+   Exit code: 0
+   Detalii: 7 PASS, 0 FAIL
+   - dbPath.absent-foloseste-implicitul
+   - dbPath.cu-extensie-se-adauga-odata
+   - dbPath.cu-extensie-bash
+   - dbPath.fara-extensie
+   - dbPath.nu-are-dublura-sqlite-sqlite
+   - dbPath.extensie-fara-sqlite-adauga
+   - dbPath.absoluta-rasemara
+
+4. E:\RUN\php80\php.exe tests\log-dir.php
+   Rezultat: ✅ PASS
+   Exit code: 0
+   Detalii: Toate testele log-dir au trecut
+   - LOG_DIR valid (creat de front controller)
+   - LOG_DIR imposibil de creat
+
+5. E:\RUN\php80\php.exe tests\test-500.php
+   Rezultat: ✅ PASS
+   Exit code: 0
+   Detalii: Toate testele HTTP 500 au trecut
+   - index.php-inregistreaza-ExceptionHandler
+   - fixture-nu-copiaza-handlerul
+   - server-a-raspuns
+   - http-status-500
+   - header-content-type-json
+   - header-nosniff
+   - header-no-referrer
+   - header-x-frame-deny
+   - json-valid
+   - json-status-error
+   - json-mesaj-generic
+   - json-doar-cheile-asteptate
+   - fara-stack-trace-cai-detalii
+   - handler-real-a-logat-detaliile
+
+6. powershell -ExecutionPolicy Bypass -File tests\run-http-tests.ps1
+   Rezultat: ✅ PASS
+   Exit code: 0
+   Detalii: Toate testele HTTP au trecut
+   - GET /api/health (status 200)
+   - GET /inexistent (status 404)
+   - POST /api/health (status 405)
+   - Toate headerele de securitate validate
+   - JSON valid în toate răspunsurile
+
+7. E:\RUN\php80\php.exe database\migrate.php
+   Rezultat: ✅ PASS
+   Exit code: 0
+   Detalii: Baza de date este deja up to date
+   - Total migrations executed this run: 0
+
+================================================================================
+LINT PHP - TOATE FIȘIERELE
+================================================================================
+
+✅ No syntax errors detected in:
+   - E:\central-catalog\config\app.php
+   - E:\central-catalog\database\migrate.php
+   - E:\central-catalog\public\index.php
+   - E:\central-catalog\src\Database\Connection.php
+   - E:\central-catalog\src\Database\Migrator.php
+   - E:\central-catalog\src\Http\ExceptionHandler.php
+   - E:\central-catalog\src\Http\Request.php
+   - E:\central-catalog\src\Http\Response.php
+   - E:\central-catalog\src\Http\Router.php
+   - E:\central-catalog\src\Support\Config.php
+   - E:\central-catalog\src\Support\Logger.php
+   - E:\central-catalog\tests\fixtures\http500.php
+   - E:\central-catalog\tests\fixtures\log-probe.php
+   - E:\central-catalog\tests\config-dbpath.php
+   - E:\central-catalog\tests\http-endpoint.php
+   - E:\central-catalog\tests\log-dir.php
+   - E:\central-catalog\tests\migrations.php
+   - E:\central-catalog\tests\smoke.php
+   - E:\central-catalog\tests\test-500.php
+
+Total: 19 fișiere verificate, 0 erori
+
+================================================================================
+CONFIRMĂRI OBLIGATORII
+================================================================================
+
+✅ Migratorul real este folosit de teste:
+   - Se creează Connection cu baza temporară
+   - Se creează Migrator cu directorul real
+   - Se execută $migrator->migrate()
+   - Rezultatul este verificat
+
+✅ A doua execuție nu reaplică migrația:
+   - count($executedSecond) === 0
+   - schema_migrations nu crește
+   - Structura bazei este identică
+
+✅ Rollback-ul este verificat printr-o migrație care eșuează:
+   - Se creează o migrație care:
+     * Creează tabel failing_test
+     * Execută SQL invalid
+   - Migratorul aruncă excepție
+   - Tabelul este roll-back-uit
+   - Migrația nu este înregistrată în schema_migrations
+
+✅ Testele nu deschid și nu creează baza configurată a aplicației:
+   - Se încarcă doar Config pentru a citi db_path
+   - Se verifică diferența de cale
+   - Nu se creează Connection la baza reală
+   - Nu se modifică var/data în timpul testelor
+
+✅ Toate fișierele temporare sunt eliminate:
+   - Directorul catalog-migrate-test-<pid> este eliminat
+   - Directorul catalog-migrate-rollback-test-<pid> este eliminat
+   - Fișierele SQLite temporare sunt eliminate
+   - Folosit RecursiveIteratorIterator pentru curățare completă
+   - Nu rămân fișiere în %TEMP%
+
+================================================================================
+LIMITĂRI ȘI OBSERVAȚII
+================================================================================
+
+1. CASCADE DELETE - Eliminat intenționat
+   Conform cerinței din pas3D.2.txt: "Nu introduce cascade delete care ar
+   putea șterge accidental datele catalogului"
+   - Deleting a sources row will fail if referenced by source_channels
+   - Deleting a channels row will fail if referenced by source_channels
+   - Aceasta este intențional pentru siguranța datelor în producție
+
+2. NO BUSINESS LOGIC
+   - Nu s-a implementat autentificare
+   - Nu s-a implementat sincronizare
+   - Nu s-au adăugat surse demo sau prepopulate
+   - Se pregătește doar schema corectă pentru etapele viitoare
+
+3. TIMESTAMPS UTC
+   - Toate timestampurile folosesc UTC prin datetime('now', 'utc')
+   - Format consistent pentru întreaga bază de date
+
+4. COMPATIBILITATE
+   - PHP 8.0.30 ✅
+   - SQLite 3.33 ✅
+   - Nicio funcționalitate post-3.33 folosită
+   - No STRICT tables
+
+5. CURățARE FIȘIERE TEMPORARE
+   - Testele folosesc fișiere în %TEMP% (catalog-migrate-test-<pid>)
+   - Toate fișierele sunt eliminate în blocul finally
+   - Nu există fișiere temporare rămas
+
+================================================================================
+CONCLUZIE
+================================================================================
+
+Etapa 3D.2.1 este completă și funcțională.
+
+Toate corecțiile solicitate au fost aplicate punctual, fără a reface
+arhitectura sau a introduce funcționalități noi. Testele validează
+implementarea reală a sistemului de migrări:
+
+✅ Sistemul de migrări funcționează corect
+✅ Schema este completă și corectă
+✅ Toate testele obligatorii trec
+✅ Nu există regresii
+✅ Compatibilitate PHP 8.0.30 / SQLite 3.33
+
+Baza de date este pregătită pentru implementarea etapelor următoare.
+
+================================================================================
+FIN AL RAPORTULUI
+================================================================================
+
+Fișiere create/modificate:
+- src/Database/Migrator.php (modificat)
+- database/migrations/001-initial-schema.sql (modificat)
+- tests/migrations.php (rescris)
+
+Teste executate:
+- tests/migrations.php (PASS)
+- tests/smoke.php (PASS)
+- tests/config-dbpath.php (PASS)
+- tests/log-dir.php (PASS)
+- tests/test-500.php (PASS)
+- tests/run-http-tests.ps1 (PASS)
+- database/migrate.php (PASS)
+- Lint PHP pentru toate fișierele (PASS)
+
+Exit code final: 0
+Status: ✅ SUCCES

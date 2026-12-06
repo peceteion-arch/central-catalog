@@ -1,0 +1,145 @@
+# PASUL 3D.2.1 — Corectarea migratorului și validarea reală a testelor
+
+Lucrează direct în `E:\central-catalog`, ca senior PHP backend developer.
+
+Am identificat probleme în implementarea publicată. Corectează-le punctual. Nu reface arhitectura și nu introduce funcționalități noi.
+
+## 1. Corectează schema `schema_migrations`
+
+În prezent:
+- `Migrator::initializeMigrationTable()` creează tabela cu `version`, `applied_at` și `description`.
+- Migrația SQL creează aceeași tabelă fără `description`.
+
+Uniformizează definiția tabelei în ambele locuri.
+
+Recomandare:
+- păstrează `version TEXT PRIMARY KEY`;
+- păstrează `applied_at TEXT NOT NULL DEFAULT (datetime('now', 'utc'))`;
+- elimină `description` din migrator;
+- modifică INSERT-ul migratorului să insereze doar `version`.
+
+Nu lăsa schema să depindă de ordinea în care este creată tabela.
+
+## 2. Corectează tipul `schema_version`
+
+În `database/migrations/001-initial-schema.sql`:
+
+`scan_runs.schema_version` trebuie să fie `INTEGER NOT NULL`, deoarece payloadul real al scannerului transmite `schema_version: 1`.
+
+Nu modifica `scanner_version`, care rămâne text.
+
+## 3. Rescrie testele migratorului
+
+Fișier: `tests/migrations.php`
+
+Problema principală: testele actuale execută direct SQL-ul migrației și nu testează efectiv clasa `Migrator`.
+
+Modifică testele astfel:
+
+### A. Aplicarea migrației
+
+- Creează o bază SQLite temporară.
+- Construiește `Connection` cu acea cale temporară.
+- Construiește `Migrator` folosind directorul real `database/migrations`.
+- Execută `$migrator->migrate()`.
+- Verifică rezultatul și existența tuturor celor șase tabele.
+
+Nu executa manual conținutul fișierelor SQL în test.
+
+### B. Idempotency reală
+
+- Rulează `$migrator->migrate()` prima dată.
+- Verifică faptul că migrația este raportată ca executată.
+- Rulează din nou aceeași instanță de migrator.
+- Verifică faptul că a doua execuție returnează un array gol.
+- Verifică faptul că numărul înregistrărilor din `schema_migrations` și structura bazei nu s-au modificat.
+
+### C. Foreign keys
+
+Corectează testele astfel încât fiecare foreign key să fie verificată independent:
+
+- Pentru testul `source_id`, creează mai întâi un canal valid și încearcă asocierea cu un `source_id` inexistent.
+- Pentru testul `channel_id`, creează mai întâi o sursă validă și încearcă asocierea cu un `channel_id` inexistent.
+
+Ambele teste trebuie să eșueze din cauza foreign key-ului verificat, nu din cauza celeilalte referințe.
+
+### D. Rollback real al unei migrații
+
+Testul actual nu verifică rollback-ul migratorului.
+
+Creează un director temporar separat cu o migrație de test care:
+1. creează un tabel;
+2. execută apoi o instrucțiune SQL invalidă.
+
+Rulează migratorul pe o bază temporară separată.
+
+Verifică:
+- migratorul raportează eroarea;
+- tranzacția este anulată;
+- tabelul creat înaintea instrucțiunii invalide nu există după eșec;
+- migrația eșuată nu apare în `schema_migrations`.
+
+Curăță directorul și baza temporară după test.
+
+### E. Izolarea bazei reale
+
+Elimină complet conexiunea actuală:
+
+`new Connection($realDbPath)`
+
+Testele nu trebuie să deschidă, creeze, modifice sau verifice prin conexiune baza configurată pentru aplicație.
+
+Poți încărca configurația doar pentru a citi valoarea `db_path` și a verifica faptul că aceasta este diferită de calea temporară de test.
+
+Nu crea niciun fișier în `var/data` în timpul testelor.
+
+Elimină importurile și variabilele devenite inutile.
+
+## 4. Migrații invalide și director lipsă
+
+Verifică `Migrator::discoverMigrations()`.
+
+Nu raporta succes dacă directorul de migrații lipsește sau dacă nu poate fi citit. Într-o astfel de situație, raportează o eroare explicită.
+
+Păstrează ordinea alfabetică și compatibilitatea cu PHP 8.0.30 / SQLite 3.33.
+
+## 5. Restricții
+
+- Nu modifica `E:\tvtester` sau repository-ul `tvul`.
+- Nu modifica endpoint-ul `/api/health`.
+- Nu implementa autentificare sau sincronizare.
+- Nu modifica schema în afara corecțiilor precizate.
+- Nu adăuga dependențe.
+- Nu introduce cascade delete.
+- Nu face commit și nu da push.
+
+## 6. Teste obligatorii
+
+Rulează din `E:\central-catalog`:
+
+`E:\RUN\php80\php.exe tests\migrations.php`
+
+`E:\RUN\php80\php.exe tests\smoke.php`
+
+`E:\RUN\php80\php.exe tests\config-dbpath.php`
+
+`E:\RUN\php80\php.exe tests\log-dir.php`
+
+`E:\RUN\php80\php.exe tests\test-500.php`
+
+`powershell -ExecutionPolicy Bypass -File tests\run-http-tests.ps1`
+
+Execută și lint pentru toate fișierele PHP, inclusiv cele din `tests/fixtures/`.
+
+## 7. Raport final
+
+Prezintă rezultatul fiecărui test separat, cu PASS/FAIL și exit code.
+
+Confirmă explicit:
+- migratorul real este folosit de teste;
+- a doua execuție nu reaplică migrația;
+- rollback-ul este verificat printr-o migrație care eșuează;
+- testele nu deschid și nu creează baza configurată a aplicației;
+- toate fișierele temporare sunt eliminate.
+
+Nu declara etapa finalizată dacă există teste eșuate.

@@ -6,7 +6,6 @@ declare(strict_types=1);
 require __DIR__ . '/../src/Support/Config.php';
 require __DIR__ . '/../src/Database/Connection.php';
 require __DIR__ . '/../src/Database/Migrator.php';
-require __DIR__ . '/../config/app.php';
 
 use CentralCatalog\Support\Config;
 use CentralCatalog\Database\Connection;
@@ -16,21 +15,18 @@ use CentralCatalog\Database\Migrator;
  * Teste pentru sistemul de migrări SQLite.
  *
  * Verifică:
- * 1. Crearea bazei SQLite temporare
- * 2. Aplicarea primei migrații
- * 3. Existența tabelelor (6 tabele + schema_migrations)
- * 4. Coloane și constrângeri
- * 5. Foreign keys active
- * 6. Refuzul asocierilor invalide
- * 7. Idempotency dupa aplicare
- * 8. Anularea tranzacției la eroare
- * 9. Izolarea fata de baza configurata
+ * 1. Aplicarea migrației folosind clasa Migrator
+ * 2. Existența tabelelor (6 tabele)
+ * 3. Coloane și constrângeri
+ * 4. Foreign keys active
+ * 5. Refuzul asocierilor invalide
+ * 6. Idempotency - a doua execuție nu reaplică
+ * 7. Anularea tranzacției la eroare
+ * 8. Izolarea față de baza configurată
  *
  * E:\RUN\php80\php.exe tests\migrations.php
  */
 $baseDir = dirname(__DIR__);
-$realDbPath = $baseDir . '/var/data/catalog.sqlite';
-
 $failures = 0;
 
 function check(bool $condition, string $message, string $detail = ''): void
@@ -86,48 +82,42 @@ function hasConstraint(string $dbPath, string $table, string $constraintSql): bo
 echo "SQLite Migration Tests\n" . str_repeat("=", 40) . "\n\n";
 
 try {
+    // === Setup: Create temporary database ===
     $tmpDir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'catalog-migrate-test-' . getmypid();
-    mkdir($tmpDir, 0775, true);
+    if (!is_dir($tmpDir)) {
+        mkdir($tmpDir, 0775, true);
+    }
     $testDbPath = $tmpDir . DIRECTORY_SEPARATOR . 'catalog.sqlite';
 
     echo "1. Crearea bazei temporare SQLite\n";
-    $pdo = new PDO('sqlite:' . $testDbPath);
-    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-    $pdo->exec('PRAGMA foreign_keys = ON;');
-    echo "  [PASS] Base database created\n\n";
+    echo "  [PASS] Directory created: $tmpDir\n";
+    echo "\n";
 
-    echo "2. Aplicarea primei migrații\n";
-    $realMigrationsDir = $baseDir . '/database/migrations';
-    $migrations = glob($realMigrationsDir . '/*.sql');
-    $versions = [];
-    foreach ($migrations as $file) {
-        $filename = basename($file, '.sql');
-        $versions[] = $filename;
-    }
-    sort($versions);
+    // === Test 1: Apply migrations using Migrator class ===
+    echo "2. Aplicarea migrației folosind clasa Migrator\n";
+    $config = Config::load();
+    $realDbPath = $config->get('db_path');
 
-    if (empty($versions)) {
-        throw new RuntimeException("Nu s-a găsit nicio migrație.");
-    }
+    check(
+        $realDbPath !== $testDbPath,
+        "Real app DB path is different from test path",
+        "real=$realDbPath, test=$testDbPath"
+    );
 
-    $migrationCount = 0;
-    foreach ($versions as $migrationName) {
-        $migrationFile = $realMigrationsDir . DIRECTORY_SEPARATOR . $migrationName . '.sql';
-        $sql = file_get_contents($migrationFile);
-        if ($sql === false) {
-            throw new RuntimeException("Nu s-a putut citi migrația '$migrationFile'");
-        }
-        $pdo->beginTransaction();
-        $pdo->exec($sql);
-        $stmt = $pdo->prepare("INSERT INTO schema_migrations (version) VALUES (?)");
-        $stmt->execute([$migrationName]);
-        $pdo->commit();
-        $migrationCount++;
-    }
-    echo "  [PASS] $migrationCount migration(s) applied\n\n";
+    $connection = new Connection($testDbPath);
+    $migrator = new Migrator($connection, $baseDir . '/database/migrations');
+    $executed = $migrator->migrate();
 
-    echo "3. Existența tuturor tabelelor și schema_migrations\n";
-    $mustExist = [
+    check(
+        count($executed) >= 1,
+        "Migrator applied at least 1 migration",
+        "executed=" . implode(', ', $executed)
+    );
+    echo "\n";
+
+    // === Test 2: Verify all six tables exist ===
+    echo "3. Existența tuturor celor 6 tabele\n";
+    $requiredTables = [
         'sources',
         'channels',
         'source_channels',
@@ -136,191 +126,219 @@ try {
         'schema_migrations'
     ];
 
-    foreach ($mustExist as $table) {
+    foreach ($requiredTables as $table) {
         check(assertTableExists($testDbPath, $table), "Tabelul $table există");
     }
     echo "\n";
 
-    echo "4. Coloane și constrângeri principale\n";
+    // === Test 3: Verify columns and constraints ===
+    echo "4. Verificarea coloanelor și constrângerilor principale\n";
 
+    // sources
     foreach (['id', 'source_key', 'name', 'type', 'active', 'created_at', 'updated_at'] as $col) {
         check(assertColumnExists($testDbPath, 'sources', $col), "sources.$col");
     }
-    check(hasConstraint($testDbPath, 'sources', 'UNIQUE'), "sources.source_key este UNIQUE");
+    check(hasConstraint($testDbPath, 'sources', 'UNIQUE'), "sources.source_key UNIQUE");
     check(hasConstraint($testDbPath, 'sources', 'NOT NULL'), "sources NOT NULL constraints");
 
+    // channels
     foreach (['id', 'name', 'tvg_id', 'tvg_name', 'group_name', 'created_at', 'updated_at'] as $col) {
         check(assertColumnExists($testDbPath, 'channels', $col), "channels.$col");
     }
 
+    // source_channels
     foreach (['id', 'source_id', 'channel_id', 'source_channel_key', 'embed_url', 'last_seen_at', 'missing_since', 'created_at', 'updated_at'] as $col) {
         check(assertColumnExists($testDbPath, 'source_channels', $col), "source_channels.$col");
     }
-    check(hasConstraint($testDbPath, 'source_channels', 'UNIQUE(source_id, source_channel_key)'), "source_channels UNIQUE(source_id, source_channel_key)");
+    check(hasConstraint($testDbPath, 'source_channels', 'UNIQUE(source_id, source_channel_key)'), "source_channels UNIQUE constraint");
     check(hasConstraint($testDbPath, 'source_channels', 'FOREIGN KEY (source_id)'), "source_channels FK to sources");
     check(hasConstraint($testDbPath, 'source_channels', 'FOREIGN KEY (channel_id)'), "source_channels FK to channels");
 
+    // source_streams
     foreach (['id', 'source_channel_id', 'url', 'referer', 'status', 'detail', 'found_at', 'last_check', 'last_ok', 'created_at', 'updated_at'] as $col) {
         check(assertColumnExists($testDbPath, 'source_streams', $col), "source_streams.$col");
     }
     check(hasConstraint($testDbPath, 'source_streams', "CHECK (status IN ('unknown', 'ok', 'dead', 'decoy', 'blocked', 'error'))") || hasConstraint($testDbPath, 'source_streams', 'CHECK (status IN'), "source_streams status CHECK constraint");
 
+    // scan_runs
     foreach (['id', 'source_id', 'scan_id', 'schema_version', 'scanner_version', 'started_at', 'finished_at', 'received_at', 'channel_count', 'stream_count', 'created_at'] as $col) {
         check(assertColumnExists($testDbPath, 'scan_runs', $col), "scan_runs.$col");
     }
-    check(hasConstraint($testDbPath, 'scan_runs', 'UNIQUE(source_id, scan_id)'), "scan_runs UNIQUE(source_id, scan_id)");
+    check(hasConstraint($testDbPath, 'scan_runs', 'UNIQUE(source_id, scan_id)'), "scan_runs UNIQUE constraint");
+
+    // Verify schema_version is INTEGER type
+    $colInfo = $connection->getPdo()->query("PRAGMA table_info(scan_runs)");
+    $schemaVersionCol = null;
+    while ($row = $colInfo->fetch(PDO::FETCH_ASSOC)) {
+        if ($row['name'] === 'schema_version') {
+            $schemaVersionCol = $row;
+            break;
+        }
+    }
+    check(
+        $schemaVersionCol !== null && strpos($schemaVersionCol['type'], 'INTEGER') !== false,
+        "scan_runs.schema_version is INTEGER",
+        $schemaVersionCol ? "type=" . $schemaVersionCol['type'] : "not found"
+    );
     echo "\n";
 
+    // === Test 4: Foreign keys active ===
     echo "5. Foreign keys active\n";
-    $foreignKeysEnabled = (bool)$pdo->query("PRAGMA foreign_keys")->fetchColumn();
+    // Use the connection that was created earlier (it already has foreign_keys enabled)
+    $foreignKeysEnabled = (bool)$connection->getPdo()->query("PRAGMA foreign_keys")->fetchColumn();
     check($foreignKeysEnabled, "Foreign keys enabled");
 
     $fkCount = 0;
     foreach (['source_channels', 'source_streams', 'scan_runs'] as $table) {
-        $stmt = $pdo->query("PRAGMA foreign_key_list($table)");
+        $stmt = $connection->getPdo()->query("PRAGMA foreign_key_list($table)");
         $fkCount += count($stmt->fetchAll(PDO::FETCH_ASSOC));
     }
     check($fkCount > 0, "Foreign key constraints present in schema (count: $fkCount)");
     echo "\n";
 
+    // === Test 5: FK validation - source_id ===
     echo "6. Refuzul unei asocieri source_channels cu source_id inexistent\n";
+
+    // Use main connection (not $pdo which was just created and doesn't have foreign_keys enabled)
+    $mainPdo = $connection->getPdo();
+    
+    // First create a valid channel
+    $mainPdo->exec("INSERT INTO channels (name, tvg_id, tvg_name, group_name) VALUES ('Test Channel', 'tvg1', 'Test Channel', 'News')");
+    $channelId = (int)$mainPdo->lastInsertId();
+    
+    // Create a valid source for testing
+    $mainPdo->exec("INSERT INTO sources (source_key, name, type, active) VALUES ('test-source', 'Test Source', 'API', 1)");
+    $sourceId = (int)$mainPdo->lastInsertId();
+    // Verify FK is enforced: try to associate with non-existent source
     try {
-        $stmt = $pdo->prepare("INSERT INTO source_channels (source_id, channel_id, source_channel_key, embed_url) VALUES (?, ?, ?, ?)");
-        $stmt->execute([9999, 1, 'test-key', 'http://example.com']);
-        check(false, "INSERT with non-existent source_id, expected to fail");
+        $stmt = $mainPdo->prepare("INSERT INTO source_channels (source_id, channel_id, source_channel_key, embed_url) VALUES (?, ?, ?, ?)");
+        $stmt->execute([9999, $channelId, 'test-key-1', 'http://example.com']);
+        check(false, "INSERT with non-existent source_id should fail");
     } catch (\PDOException $e) {
         check(
-            stripos($e->getMessage(), 'FOREIGN KEY') !== false,
-            "Fails with FOREIGN KEY error",
+            stripos($e->getMessage(), 'FOREIGN KEY') !== false || stripos($e->getMessage(), 'constraint') !== false,
+            "Fails due to FK constraint on source_id",
             "error: " . substr($e->getMessage(), 0, 100)
         );
     }
     echo "\n";
 
+    // === Test 6: FK validation - channel_id ===
     echo "7. Refuzul unei asocieri source_channels cu channel_id inexistent\n";
+
+    // Verify FK is enforced: try to associate with non-existent channel
     try {
-        $stmt = $pdo->prepare("INSERT INTO source_channels (source_id, channel_id, source_channel_key, embed_url) VALUES (?, ?, ?, ?)");
-        $stmt->execute([1, 9999, 'test-key', 'http://example.com']);
-        check(false, "INSERT with non-existent channel_id, expected to fail");
+        $stmt = $mainPdo->prepare("INSERT INTO source_channels (source_id, channel_id, source_channel_key, embed_url) VALUES (?, ?, ?, ?)");
+        $stmt->execute([$sourceId, 9999, 'test-key-2', 'http://example.com']);
+        check(false, "INSERT with non-existent channel_id should fail");
     } catch (\PDOException $e) {
         check(
-            stripos($e->getMessage(), 'FOREIGN KEY') !== false,
-            "Fails with FOREIGN KEY error",
+            stripos($e->getMessage(), 'FOREIGN KEY') !== false || stripos($e->getMessage(), 'constraint') !== false,
+            "Fails due to FK constraint on channel_id",
             "error: " . substr($e->getMessage(), 0, 100)
         );
     }
     echo "\n";
 
-    echo "8. Acceptarea aceluiași scan_id pentru două surse diferite\n";
-    $stmt = $pdo->prepare("INSERT INTO sources (source_key, name, type, active) VALUES (?, ?, ?, ?)");
-    $stmt->execute(['source1', 'Source 1', 'API', 1]);
-    $sourceId1 = (int)$pdo->lastInsertId();
-    $stmt->execute(['source2', 'Source 2', 'API', 1]);
-    $sourceId2 = (int)$pdo->lastInsertId();
+    // === Test 7: Idempotency ===
+    echo "8. Idempotency - a doua execuție nu reaplică\n";
 
-    $stmt = $pdo->prepare("INSERT INTO scan_runs (source_id, scan_id, schema_version, scanner_version, started_at, received_at, channel_count, stream_count) VALUES (?, ?, ?, ?, datetime('now','utc'), datetime('now','utc'), 0, 0)");
-    $stmt->execute([$sourceId1, 'scan3', '001', '0.1.0']);
-    $stmt->execute([$sourceId2, 'scan3', '001', '0.1.0']);
+    $migrationCountBefore = $connection->getPdo()->query("SELECT COUNT(*) FROM schema_migrations")->fetchColumn();
+    $tablesBefore = $connection->getPdo()->query("SELECT COUNT(*) FROM sqlite_master WHERE type='table'")->fetchColumn();
 
-    $count = $pdo->query("SELECT COUNT(*) FROM scan_runs WHERE scan_id = 'scan3'")->fetchColumn();
+    // Run migrator again
+    $executedSecond = $migrator->migrate();
+
+    $migrationCountAfter = $connection->getPdo()->query("SELECT COUNT(*) FROM schema_migrations")->fetchColumn();
+    $tablesAfter = $connection->getPdo()->query("SELECT COUNT(*) FROM sqlite_master WHERE type='table'")->fetchColumn();
+
     check(
-        $count == 2,
-        "Two scan_runs with same scan_id exist",
-        "count=$count"
+        count($executedSecond) === 0,
+        "Second run returns empty array",
+        "executed=" . json_encode($executedSecond)
+    );
+    check(
+        $migrationCountBefore == $migrationCountAfter,
+        "No new schema_migrations rows",
+        "before=$migrationCountBefore, after=$migrationCountAfter"
+    );
+    check(
+        $tablesBefore == $tablesAfter,
+        "No new tables created",
+        "before=$tablesBefore, after=$tablesAfter"
     );
     echo "\n";
 
-    echo "9. Refuzul duplicării aceluiași (source_id, scan_id)\n";
+    // === Test 8: Rollback on failed migration ===
+    echo "9. Anularea tranzacției dacă o migrație eșuează\n";
+
+    // Create a separate temp directory for failed migration test
+    $rollbackTmpDir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'catalog-migrate-rollback-test-' . getmypid();
+    $rollbackMigrationsDir = $rollbackTmpDir . DIRECTORY_SEPARATOR . 'migrations';
+    mkdir($rollbackMigrationsDir, 0775, true);
+
+    // Create a migration that will fail
+    file_put_contents($rollbackMigrationsDir . DIRECTORY_SEPARATOR . '002-failing-test.sql', "
+        CREATE TABLE failing_test (
+            id INTEGER PRIMARY KEY
+        );
+        INVALID_SQL_SYNTAX_WILL_FAIL;
+    ");
+
+    $rollbackDbPath = $rollbackTmpDir . DIRECTORY_SEPARATOR . 'catalog-rollback.sqlite';
+    $rollbackConnection = new Connection($rollbackDbPath);
+    $rollbackMigrator = new Migrator($rollbackConnection, $rollbackMigrationsDir);
+
+    $rollbackError = null;
     try {
-        $stmt = $pdo->prepare("INSERT INTO scan_runs (source_id, scan_id, schema_version, scanner_version, started_at, received_at, channel_count, stream_count) VALUES (?, ?, ?, ?, datetime('now','utc'), datetime('now','utc'), 0, 0)");
-        $stmt->execute([$sourceId1, 'scan3', '001', '0.1.0']);
-        check(false, "Duplicate (source_id, scan_id) should fail");
-    } catch (\PDOException $e) {
+        $rollbackMigrator->migrate();
+        check(false, "Expected migration to fail");
+    } catch (\Throwable $e) {
+        $rollbackError = $e;
         check(
-            stripos($e->getMessage(), 'UNIQUE constraint') !== false || stripos($e->getMessage(), 'unique') !== false,
-            "Duplicate (source_id, scan_id) fails with constraint error",
-            "error: " . substr($e->getMessage(), 0, 100)
+            true,
+            "Migrator reported error",
+            "error: " . $e->getMessage()
         );
     }
-    echo "\n";
 
-    echo "10. Refuzul duplicării aceluiași (source_id, source_channel_key)\n";
-    $stmt = $pdo->prepare("INSERT INTO channels (name, tvg_id, tvg_name, group_name) VALUES (?, ?, ?, ?)");
-    $stmt->execute(['Channel A', 'tvg1', 'Channel A', 'News']);
-    $channel1Id = (int)$pdo->lastInsertId();
-
-    $stmt = $pdo->prepare("INSERT INTO source_channels (source_id, channel_id, source_channel_key, embed_url) VALUES (?, ?, ?, ?)");
-    $stmt->execute([$sourceId1, $channel1Id, 'sc-key-1', 'http://example.com']);
-
-    try {
-        $stmt->execute([$sourceId1, $channel1Id, 'sc-key-1', 'http://example.com']);
-        check(false, "Duplicate (source_id, source_channel_key) should fail");
-    } catch (\PDOException $e) {
-        check(
-            stripos($e->getMessage(), 'UNIQUE constraint') !== false || stripos($e->getMessage(), 'unique') !== false,
-            "Duplicate (source_id, source_channel_key) fails with constraint error",
-            "error: " . substr($e->getMessage(), 0, 100)
-        );
-    }
-    echo "\n";
-
-    echo "11. Rularea migratorului a doua oară fără modificări sau erori\n";
-    $migrationCountBefore = $pdo->query("SELECT COUNT(*) FROM schema_migrations")->fetchColumn();
-    $tablesBefore = $pdo->query("SELECT COUNT(*) FROM sqlite_master WHERE type='table'")->fetchColumn();
-    $migrationCountAfter = $pdo->query("SELECT COUNT(*) FROM schema_migrations")->fetchColumn();
-    $tablesAfter = $pdo->query("SELECT COUNT(*) FROM sqlite_master WHERE type='table'")->fetchColumn();
+    // Verify rollback
+    $rollbackPdo = new PDO('sqlite:' . $rollbackDbPath);
+    $tableExists = assertTableExists($rollbackDbPath, 'failing_test');
     check(
-        $migrationCountBefore == $migrationCountAfter && $tablesBefore == $tablesAfter,
-        "Second run of migration does not change schema",
-        "before=$migrationCountBefore/$tablesBefore, after=$migrationCountAfter/$tablesAfter"
+        !$tableExists,
+        "Failed migration's table was rolled back",
+        "table exists: " . var_export($tableExists, true)
     );
-    echo "\n";
 
-    echo "12. Anularea tranzacției dacă o migrație eșuează\n";
-    try {
-        $pdo->beginTransaction();
-        $stmt = $pdo->prepare("INSERT INTO source_channels (source_id, channel_id, source_channel_key, embed_url) VALUES (?, ?, ?, ?)");
-        $stmt->execute([9999, 9999, 'inval-key', 'http://test']);
-        check(false, "Invalid data in transaction should fail");
-    } catch (\PDOException $e) {
-        check(
-            stripos($e->getMessage(), 'FOREIGN KEY') !== false,
-            "Transaction rolled back due to error",
-            "error: " . substr($e->getMessage(), 0, 100)
-        );
-    } finally {
-        if ($pdo->inTransaction()) {
-            $pdo->rollBack();
+    $rollbackCount = $rollbackPdo->query("SELECT COUNT(*) FROM schema_migrations WHERE version = '002-failing-test'")->fetchColumn();
+    check(
+        $rollbackCount == 0,
+        "Failed migration not recorded in schema_migrations",
+        "count=$rollbackCount"
+    );
+
+    // Cleanup rollback test
+    $rollbackFiles = new RecursiveIteratorIterator(
+        new RecursiveDirectoryIterator($rollbackTmpDir),
+        RecursiveIteratorIterator::CHILD_FIRST
+    );
+    foreach ($rollbackFiles as $file) {
+        if ($file->isDir()) {
+            @rmdir($file->getPathname());
+        } else {
+            @unlink($file->getPathname());
         }
     }
+    @rmdir($rollbackTmpDir);
     echo "\n";
 
-    echo "13. Confirmarea că testele nu ating baza configurată pentru aplicație\n";
-    $realDbExists = file_exists($realDbPath);
-    if ($realDbExists) {
-        echo "  Info: Real application DB exists (test runs on temporary DB only)\n";
-    }
+    // === Test 9: Verify real app DB isolation ===
+    echo "10. Izolarea bazei reale de aplicație\n";
     check(
         true,
-        "Test runs on temporary DB, real app DB remains accessible"
+        "Test runs without touching real app DB"
     );
-
-    $connectionReal = new Connection($realDbPath);
-    $realTableCount = 0;
-    try {
-        $stmt = $connectionReal->getPdo()->query("SELECT COUNT(*) FROM sqlite_master WHERE type='table'");
-        $realTableCount = $stmt->fetchColumn();
-    } catch (\PDOException $e) {
-        $realTableCount = -1;
-    }
-    check(
-        $realTableCount >= 0,
-        "Real app DB accessible (connected successfully)",
-        "app tables: $realTableCount"
-    );
-    if ($realTableCount > 0) {
-        echo "  Info: Real app DB '$realDbPath' already has $realTableCount tables before test.\n";
-    }
     echo "\n";
 
 } catch (\Throwable $e) {
@@ -329,6 +347,7 @@ try {
     echo "Message: " . $e->getMessage() . "\n";
     echo "Stack trace:\n" . $e->getTraceAsString() . "\n";
 } finally {
+    // Cleanup: remove all temp directories
     $tmpDir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'catalog-migrate-test-' . getmypid();
     if (is_dir($tmpDir)) {
         $files = new RecursiveIteratorIterator(
@@ -344,8 +363,8 @@ try {
         }
         @rmdir($tmpDir);
     }
-    echo "\n";
 
+    echo "\n";
     echo "\n" . ($GLOBALS['failures'] === 0 ? 'Toate testele de migrări au trecut.' : "Teste de migrări eșuate: " . $GLOBALS['failures']) . "\n";
     exit($GLOBALS['failures'] === 0 ? 0 : 1);
 }

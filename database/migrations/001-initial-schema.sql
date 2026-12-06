@@ -91,7 +91,7 @@ CREATE TABLE IF NOT EXISTS scan_runs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     source_id INTEGER NOT NULL,
     scan_id TEXT NOT NULL,
-    schema_version TEXT NOT NULL,
+    schema_version INTEGER NOT NULL,
     scanner_version TEXT NOT NULL,
     started_at TEXT NOT NULL,
     finished_at TEXT,
