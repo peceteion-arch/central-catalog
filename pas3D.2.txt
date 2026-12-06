@@ -1,0 +1,283 @@
+# PASUL 3D.2 — SQLite Migration System + Initial Catalog Schema
+
+Lucrezi direct în&#x20;
+
+Director local: `E:\central-catalog`
+
+Acționează ca un senior PHP backend developer. Implementează etapa, nu te limita la analiză sau la un raport de recomandări.
+
+## 1. Context tehnic obligatoriu
+
+Proiectul este un backend PHP 8.0.30 + SQLite PDO, fără framework și fără Composer.
+
+Hostingul final este Namecheap Shared Hosting / cPanel.
+
+Nu introducem:
+
+- MySQL;
+- PostgreSQL;
+- Redis;
+- Docker;
+- framework-uri;
+- dependențe externe;
+- servicii care necesită VPS sau procese permanente.
+
+Folosește exclusiv funcționalități compatibile cu PHP 8.0.30 și versiunea SQLite disponibilă în mediul local (3.33).
+
+Păstrează arhitectura și convențiile existente.
+
+## 2. Obiectiv
+
+Construiește:
+
+1. Sistemul de migrații SQLite.
+2. Prima migrație cu schema inițială pentru catalogul central și sincronizările scannerului.
+3. Teste automate CLI pentru migrații.
+
+Nu implementa încă endpoint-uri de sincronizare sau autentificare.
+
+## 3. Sistemul de migrații
+
+Creează un mecanism simplu și sigur de migrații:
+
+- Migrațiile sunt fișiere SQL din `database/migrations/`.
+- Sunt executate în ordine alfabetică după numele fișierului.
+- Creează și utilizează tabelul `schema_migrations`.
+- Înregistrează fiecare migrație aplicată.
+- Nu execută din nou migrațiile deja aplicate.
+- Fiecare migrație și înregistrarea ei trebuie să fie atomice, folosind tranzacții SQLite.
+- La eroare, tranzacția trebuie anulată și eroarea trebuie raportată clar.
+- Nu șterge și nu rescrie migrațiile deja aplicate.
+- Nu executa migrațiile automat la fiecare request HTTP.
+- Nu modifica endpoint-ul `/api/health` pentru a executa migrații.
+
+Creează un punct de intrare CLI separat pentru migrații, de exemplu:
+
+`database/migrate.php`
+
+Acesta trebuie să folosească aceeași configurație și aceeași clasă `Connection` existente.
+
+Comanda de execuție trebuie să fie:
+
+`E:\RUN\php80\php.exe database\migrate.php`
+
+Dacă alegi o altă structură, păstrează separarea clară între conexiune, mecanismul de migrații și comanda CLI.
+
+## 4. Schema inițială
+
+Prima migrație trebuie să creeze următoarele tabele.
+
+### A. `sources`
+
+Reprezintă sursele independente de scanare.
+
+Câmpuri:
+
+- id;
+- source_key — unic;
+- name;
+- type;
+- active;
+- created_at;
+- updated_at.
+
+Exemple de `source_key`:
+
+- `canale_tv_net`
+- `tvtun`
+
+Nu introduce surse hardcodate ca logică de business. Acestea vor fi înregistrate ulterior pe baza payloadurilor valide.
+
+### B. `channels`
+
+Reprezintă entitățile canalelor din catalogul central.
+
+Câmpuri:
+
+- id;
+- name;
+- tvg_id;
+- tvg_name;
+- group_name;
+- created_at;
+- updated_at.
+
+Nu folosi numele canalului drept identificator unic.
+
+Nu implementa matching sau deduplicare automată între surse.
+
+### C. `source_channels`
+
+Reprezintă asocierea dintre un canal central și o intrare provenită dintr-o anumită sursă.
+
+Câmpuri:
+
+- id;
+- source_id;
+- channel_id;
+- source_channel_key;
+- embed_url;
+- last_seen_at;
+- missing_since;
+- created_at;
+- updated_at.
+
+Constrângeri:
+
+- foreign keys corecte;
+- `UNIQUE(source_id, source_channel_key)`;
+- indexuri pentru căutarea după sursă și canal.
+
+IMPORTANT: `source_channel_key` din payloadul actual este cheia locală a catalogului scannerului, nu un ID nativ garantat al site-ului sursă. Nu o trata drept identificator universal.
+
+O intrare dintr-o sursă nu trebuie să împiedice asocierea aceluiași canal central cu altă sursă.
+
+Nu șterge automat canalele care lipsesc dintr-o scanare viitoare. Câmpul `missing_since` va permite tratarea ulterioară a absențelor temporare.
+
+### D. `source_streams`
+
+Reprezintă streamurile asociate unei intrări dintr-o sursă.
+
+Câmpuri:
+
+- id;
+- source_channel_id;
+- url;
+- referer;
+- status;
+- detail;
+- found_at;
+- last_check;
+- last_ok;
+- created_at;
+- updated_at.
+
+Permite mai multe streamuri pentru aceeași intrare de sursă.
+
+Păstrează statusurile utilizate de scanner:
+
+- unknown;
+- ok;
+- dead;
+- decoy;
+- blocked;
+- error.
+
+Folosește constrângeri și indexuri potrivite, fără să presupui că toate câmpurile opționale sunt întotdeauna prezente.
+
+Nu inventa un câmp User-Agent: payloadul actual nu îl transmite.
+
+### E. `scan_runs`
+
+Reprezintă execuțiile de sincronizare primite de la scanner.
+
+Câmpuri:
+
+- id;
+- source_id;
+- scan_id;
+- schema_version;
+- scanner_version;
+- started_at;
+- finished_at;
+- received_at;
+- channel_count;
+- stream_count;
+- created_at.
+
+Constrângere obligatorie:
+`UNIQUE(source_id, scan_id)`
+
+Aceasta este baza pentru idempotency. Același `scan_id` poate exista la surse diferite, dar nu trebuie înregistrat de două ori pentru aceeași sursă.
+
+Nu implementa încă procesarea idempotentă; doar pregătește schema corectă.
+
+## 5. Reguli pentru baza de date
+
+- Activează foreign keys prin conexiunea existentă.
+- Adaugă indexuri pentru foreign keys și câmpurile folosite la identificare.
+- Folosește `NOT NULL`, `UNIQUE` și `CHECK` acolo unde sunt justificate.
+- Folosește timestampuri UTC într-un format consecvent.
+- Nu utiliza funcționalități SQLite introduse după versiunea 3.33.
+- Nu utiliza `STRICT` tables.
+- Nu introduce cascade delete care ar putea șterge accidental datele catalogului.
+- Nu adăuga date demo sau surse prepopulate.
+- Nu modifica baza de date reală în timpul testelor.
+
+## 6. Separarea logicii
+
+Păstrează responsabilitățile separate:
+
+- `Connection.php` — conexiunea PDO;
+- `Migrator.php` — descoperirea și executarea migrațiilor;
+- fișierele `.sql` — schema bazei de date;
+- `database/migrate.php` — comandă CLI.
+
+Nu transforma `Connection` într-o clasă care execută automat migrații.
+
+## 7. Teste obligatorii
+
+Creează `tests/migrations.php`.
+
+Testează cel puțin:
+
+1. Crearea unei baze SQLite temporare complet noi.
+2. Aplicarea primei migrații.
+3. Existența tuturor celor șase tabele, inclusiv `schema_migrations`.
+4. Existența coloanelor și constrângerilor principale.
+5. Foreign keys active.
+6. Refuzul unei asocieri `source_channels` cu un `source_id` inexistent.
+7. Refuzul unei asocieri `source_channels` cu un `channel_id` inexistent.
+8. Acceptarea aceluiași `scan_id` pentru două surse diferite.
+9. Refuzul duplicării aceluiași `(source_id, scan_id)`.
+10. Refuzul duplicării aceluiași `(source_id, source_channel_key)`.
+11. Rularea migratorului a doua oară fără modificări sau erori.
+12. Anularea tranzacției dacă o migrație eșuează.
+13. Confirmarea că testele nu ating baza configurată pentru aplicație.
+
+Testele trebuie să folosească baze temporare și să curețe toate fișierele create.
+
+## 8. Compatibilitate și regresii
+
+Nu modifica:
+
+- proiectul scannerului `E:\tvtester`;
+- repository-ul `tvul`;
+- endpoint-ul `/api/health`, în afara unei corecții strict necesare;
+- autentificarea (încă neimplementată);
+- logica de sincronizare (încă neimplementată).
+
+Păstrează compatibilitatea cu toate testele existente.
+
+## 9. Executarea testelor
+
+Rulează:
+
+`E:\RUN\php80\php.exe tests\migrations.php`
+
+`E:\RUN\php80\php.exe tests\smoke.php`
+
+`E:\RUN\php80\php.exe tests\config-dbpath.php`
+
+`E:\RUN\php80\php.exe tests\log-dir.php`
+
+`E:\RUN\php80\php.exe tests\test-500.php`
+
+`powershell -ExecutionPolicy Bypass -File tests\run-http-tests.ps1`
+
+Execută lint PHP pentru toate fișierele `.php`, inclusiv cele noi.
+
+## 10. Raport final
+
+Prezintă:
+
+- arhitectura migratorului;
+- fișierele create și modificate;
+- schema efectivă a tabelelor;
+- constrângerile și indexurile;
+- rezultatul fiecărui test;
+- orice limitare sau problemă rămasă.
+
+Nu declara etapa finalizată dacă există teste eșuate.
+
+Nu face commit și nu da push. Vreau să verific mai întâi implementarea pe GitHub după publicarea modificărilor de către mine.
