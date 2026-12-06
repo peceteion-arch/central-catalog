@@ -1,0 +1,126 @@
+# PASUL 3D.2.2 — Închiderea problemelor rămase în migrator și teste
+
+Lucrează direct în `E:\central-catalog`.
+
+Acționează ca senior PHP developer. Am nevoie de corecții punctuale, fără refactorizare generală.
+
+## 1. Migrator — director fără migrații
+
+Fișier: `src/Database/Migrator.php`
+
+În `discoverMigrations()`:
+
+- Dacă directorul nu există, raportează eroare.
+- Dacă nu poate fi citit, raportează eroare.
+- Dacă nu există niciun fișier `.sql`, raportează eroare explicită.
+- Dacă există fișiere `.sql` cu nume care nu respectă convenția de numerotare, nu le ignora în tăcere. Raportează eroare.
+- Păstrează ordinea alfabetică.
+- Păstrează compatibilitatea PHP 8.0.30 și SQLite 3.33.
+
+Important: în `migrate()`, descoperă și validează lista migrațiilor înainte de a crea tabela `schema_migrations`. Un director invalid sau gol nu trebuie să modifice baza de date.
+
+Nu schimba formatul versiunilor deja înregistrate.
+
+## 2. Testează constrângerile UNIQUE eliminate
+
+Fișier: `tests/migrations.php`
+
+În versiunea actuală lipsesc două verificări importante din testele inițiale. Reintrodu-le.
+
+### A. UNIQUE(source_id, scan_id)
+
+Verifică:
+
+- creează două surse valide;
+- inserează același `scan_id` pentru ambele surse — trebuie acceptat;
+- încearcă același `scan_id` încă o dată pentru prima sursă — trebuie refuzat de constrângerea UNIQUE.
+
+### B. UNIQUE(source_id, source_channel_key)
+
+Verifică:
+
+- creează o sursă și un canal valid;
+- inserează o asociere validă;
+- încearcă să insereze aceeași pereche `(source_id, source_channel_key)` încă o dată — trebuie refuzată;
+- aceeași cheie locală pentru o altă sursă trebuie acceptată.
+
+Folosește aceeași conexiune de test cu foreign keys activate.
+
+Nu accepta orice excepție ca dovadă a constrângerii UNIQUE. Verifică mesajul/condiția de încălcare corespunzătoare.
+
+## 3. Testează directorul de migrații invalid
+
+Adaugă teste pentru:
+
+- director inexistent;
+- director existent, dar gol;
+- director cu fișier SQL cu nume invalid.
+
+Verifică:
+
+- `Migrator` raportează eroare;
+- nu creează tabela `schema_migrations`;
+- nu creează tabele de business;
+- baza temporară rămâne fără modificări.
+
+Folosește baze SQLite temporare distincte.
+
+## 4. Corectează testul de izolare
+
+În `tests/migrations.php`, elimină verificarea tautologică:
+
+`check(true, "Test runs without touching real app DB")`
+
+Testul trebuie să verifice concret:
+
+- citește `db_path` din Config;
+- confirmă că baza de test are o cale diferită;
+- confirmă că testul nu deschide `Connection` către baza configurată;
+- confirmă că nu creează fișierul configurat dacă acesta nu exista înainte.
+
+Nu deschide și nu interoga baza reală.
+
+Nu crea nimic în `var/data`.
+
+## 5. Curățare garantată
+
+Asigură-te că toate directoarele și fișierele temporare sunt șterse inclusiv când apare o excepție în timpul testului de rollback.
+
+Folosește un singur mecanism de cleanup în `finally` sau o funcție reutilizabilă.
+
+Nu lăsa fișiere temporare după o execuție eșuată.
+
+## 6. Restricții
+
+- Nu modifica schema SQL existentă, cu excepția unei necesități demonstrate de testele de mai sus.
+- Nu modifica `Connection.php` fără un motiv tehnic concret.
+- Nu modifica `/api/health`.
+- Nu implementa autentificare.
+- Nu implementa endpoint-ul de sincronizare.
+- Nu modifica `E:\tvtester` sau repository-ul `tvul`.
+- Nu adăuga dependențe.
+- Nu face commit și nu da push.
+
+## 7. Teste obligatorii
+
+Rulează:
+
+`E:\RUN\php80\php.exe tests\migrations.php`
+
+`E:\RUN\php80\php.exe tests\smoke.php`
+
+`E:\RUN\php80\php.exe tests\config-dbpath.php`
+
+`E:\RUN\php80\php.exe tests\log-dir.php`
+
+`E:\RUN\php80\php.exe tests\test-500.php`
+
+`powershell -ExecutionPolicy Bypass -File tests\run-http-tests.ps1`
+
+Rulează lint pentru toate fișierele PHP, inclusiv `tests/fixtures/`.
+
+Raportează separat rezultatul și exit code-ul fiecărei comenzi.
+
+Fa un raport txt.
+
+Nu declara etapa închisă dacă un test eșuează.

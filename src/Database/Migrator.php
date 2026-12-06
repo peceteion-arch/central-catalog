@@ -33,10 +33,17 @@ class Migrator
      */
     public function migrate(): array
     {
+        // Descoperă și validează lista migrațiilor înainte de a crea tabela schema_migrations
+        $available = $this->discoverMigrations();
+        
+        // Dacă nu există nicio migrare, nu modificăm baza de date
+        if (empty($available)) {
+            return [];
+        }
+        
         $this->initializeMigrationTable();
 
         $applied = $this->getAppliedVersions();
-        $available = $this->discoverMigrations();
         $executed = [];
 
         foreach ($available as $version => $path) {
@@ -72,26 +79,47 @@ class Migrator
      */
     private function discoverMigrations(): array
     {
+        // Verificare 1: Directorul trebuie să existe
         if (!is_dir($this->migrationsDir)) {
             throw new RuntimeException("Directorul de migrații nu există: {$this->migrationsDir}");
         }
 
+        // Verificare 2: Directorul trebuie să fie citibil
         if (!is_readable($this->migrationsDir)) {
             throw new RuntimeException("Directorul de migrații nu poate fi citit: {$this->migrationsDir}");
         }
 
+        // Verificare 3: Trebuie să existe fișiere .sql
         $files = glob($this->migrationsDir . DIRECTORY_SEPARATOR . '*.sql');
         if ($files === false) {
             throw new RuntimeException("Nu pot citi fișierele SQL din directorul de migrații: {$this->migrationsDir}");
         }
+        
+        if (empty($files)) {
+            throw new RuntimeException("Nicio migrație SQL găsită în directorul de migrații: {$this->migrationsDir}");
+        }
 
+        // Verificare 4: Toate fișierele .sql trebuie să respectă convenția de numerotare
         $migrations = [];
+        $invalidFiles = [];
+        
         foreach ($files as $file) {
             $filename = basename($file, '.sql');
-            // Formate: 001-initial-schema.sql -> 001
-            if (preg_match('/^(\d{3})/', $filename, $matches)) {
+            // Format valid: 3 cifre, dash, apoi descriere (litere mici, cifre, dash, underscore)
+            // Exemple valide: 001-initial-schema, 002-add-column, 003_rename
+            // Exemple invalide: 01-add, migration1, 0001-fix
+            if (preg_match('/^\d{3}-[a-z0-9_-]+$/', $filename)) {
                 $migrations[$filename] = $file;
+            } else {
+                $invalidFiles[] = $filename . '.sql';
             }
+        }
+        
+        // Dacă există fișiere cu nume invalide, raportează eroare explicită
+        if (!empty($invalidFiles)) {
+            throw new RuntimeException(
+                "Fișiere cu nume invalide în directorul de migrații: " . implode(', ', $invalidFiles)
+            );
         }
 
         ksort($migrations);
