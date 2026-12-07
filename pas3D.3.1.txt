@@ -1,0 +1,104 @@
+Acționează ca Senior PHP Backend Engineer. Lucrează în `E:\central-catalog`.
+
+Am verificat commitul `d1d586f42f156e55ac6b95579c4ddcc434264d45` și am identificat câteva probleme în implementarea PASULUI 3D.3.
+
+Corectează exclusiv problemele de mai jos. Nu rescrie implementarea și nu face refactorizări generale.
+
+### 1. Corectează parserul Bearer
+
+În `src/Security/ScannerAuthenticator.php`:
+
+- Verifică explicit existența separatorului dintre schema `Bearer` și token.
+- Respinge `BearerTOKEN`.
+- Respinge `Bearer` fără token.
+- Respinge tokenurile cu whitespace sau caractere de control.
+- Acceptă schema `Bearer` case-insensitive.
+- Păstrează tokenul case-sensitive.
+- Păstrează comparația prin `hash_equals()`.
+
+Folosește o parsare strictă și clară a formatului `Bearer <token>`. Nu accepta prefixe parțiale sau concatenări fără separator.
+
+### 2. Validează configurarea secretului
+
+În `config/app.php`:
+
+- Verifică dacă rezultatul încărcării este array.
+- Verifică dacă `scanner_token` există.
+- Verifică dacă valoarea este string.
+- Respinge stringul gol.
+- Respinge caracterele de control și whitespace.
+- Nu converti automat valori numerice sau alte tipuri în string.
+- Orice configurație invalidă trebuie să producă `scanner_token = null`, astfel încât autentificatorul să răspundă fail-closed cu 503.
+
+Nu modifica și nu suprascrie `config/secrets.php` existent.
+
+Nu afișa tokenul în output sau loguri.
+
+### 3. Completează testele
+
+În `tests/scanner-auth.php`, adaugă teste pentru:
+
+- `BearerTOKEN` respins.
+- `Bearer TOKEN` valid.
+- `Bearer` fără separator și fără token respins.
+- token configurat cu whitespace respins ca neconfigurat.
+- token configurat cu caractere de control respins.
+- token configurat cu tip numeric respins de configurare.
+- tokenul original rămâne nemodificat după autentificare.
+- Request-ul original rămâne nemodificat.
+
+Adaugă teste izolate pentru încărcarea configurării private, fără să modifici fișierul real `config/secrets.php`.
+
+### 4. Testează citirea headerelor HTTP
+
+Adaugă teste pentru `Request::fromGlobals()` care verifică:
+
+- `HTTP_AUTHORIZATION`;
+- `REDIRECT_HTTP_AUTHORIZATION`;
+- nume de header case-insensitive;
+- prioritatea valorii obținute prin `getallheaders()`, dacă este disponibil.
+
+Nu modifica inutil mecanismul existent de colectare a headerelor.
+
+### 5. Verifică logurile
+
+Demonstrează printr-un test că tokenul primit și valoarea headerului Authorization nu ajung în loguri.
+
+Nu introduce logarea headerelor pentru a putea testa acest lucru.
+
+### 6. Restricții
+
+- Nu modifica `public/index.php`.
+- Nu crea endpointul `/api/scanner/sync`.
+- Nu modifica migrațiile sau schema SQLite.
+- Nu modifica proiectul `tvul`.
+- Nu modifica tokenul local existent.
+- Nu afișa tokenul în raport.
+- Nu modifica fișierele `.txt`.
+- Nu face commit Git.
+
+### 7. Verificări
+
+Rulează efectiv:
+
+`E:\RUN\php80\php.exe tests\scanner-auth.php`
+
+`E:\RUN\php80\php.exe tests\migrations.php`
+
+`E:\RUN\php80\php.exe tests\smoke.php`
+
+`E:\RUN\php80\php.exe tests\config-dbpath.php`
+
+`E:\RUN\php80\php.exe tests\log-dir.php`
+
+`E:\RUN\php80\php.exe tests\test-500.php`
+
+`powershell -ExecutionPolicy Bypass -File tests\run-http-tests.ps1`
+
+Rulează PHP lint pentru toate fișierele PHP relevante.
+
+Verifică și faptul că `config/secrets.php` rămâne ignorat de Git.
+
+Prezintă rezultatele exacte și exit code-urile. Nu declara teste PASS fără executare efectivă.
+
+Oprește-te după aceste corecții.

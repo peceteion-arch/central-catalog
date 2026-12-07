@@ -50,8 +50,17 @@ if ($logDir === false || trim($logDir) === '') {
 $scannerToken = null;
 $secretsPath = $baseDir . '/config/secrets.php';
 if (file_exists($secretsPath)) {
-    $secrets = include $secretsPath;
-    if (is_array($secrets) && isset($secrets['scanner_token'])) {
+    // Închidem orice eroare de includere sau tip neașteptat.
+    $secrets = @include $secretsPath;
+
+    // Verificăm strict cerințele PAS 3D.3.1.
+    if (
+        is_array($secrets)
+        && array_key_exists('scanner_token', $secrets)
+        && is_string($secrets['scanner_token'])
+        && $secrets['scanner_token'] !== '' // Respinge string gol
+        && preg_match('/[\x00-\x20\x7F]/', $secrets['scanner_token']) === 0 // Respinge whitespace/control
+    ) {
         $scannerToken = $secrets['scanner_token'];
     }
 }

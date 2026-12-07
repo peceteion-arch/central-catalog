@@ -56,4 +56,19 @@ class Config
     {
         return $this->values;
     }
+
+    /**
+     * Încarcă un fișier PHP specific ca configurare privată.
+     *
+     * @param string $path Calea absolută către fișierul PHP care returnează un array.
+     * @return array<string, mixed>
+     */
+    public static function loadPrivate(string $path): array
+    {
+        if (!is_file($path)) {
+            return [];
+        }
+        $result = include $path;
+        return is_array($result) ? $result : [];
+    }
 }

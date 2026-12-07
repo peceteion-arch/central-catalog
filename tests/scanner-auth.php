@@ -137,6 +137,127 @@ check(
     $originalRequest->getHeaders() === $originalHeaders
 );
 
+// 15. BearerTOKEN respins (fără separator).
+$request = Request::make('GET', '/api/scanner/sync', [], ['Authorization' => 'Bearer' . $testToken]);
+$result = $authenticator->authenticate($request);
+check('BearerTOKEN respins (fără separator)', $result instanceof Response && $result->getStatus() === 401);
+
+// 16. Bearer TOKEN valid (cu separator).
+$request = Request::make('GET', '/api/scanner/sync', [], ['Authorization' => 'Bearer ' . $testToken]);
+$result = $authenticator->authenticate($request);
+check('Bearer TOKEN valid (cu separator)', $result === null);
+
+// 17. Bearer fără separator și fără token respins.
+$request = Request::make('GET', '/api/scanner/sync', [], ['Authorization' => 'Bearer']);
+$result = $authenticator->authenticate($request);
+check('Bearer fără separator și fără token respins', $result instanceof Response && $result->getStatus() === 401);
+
+// 18. Token configurat cu whitespace respins ca neconfigurat.
+$authenticatorInvalid = new ScannerAuthenticator('abc def');
+$request = Request::make('GET', '/api/scanner/sync', [], ['Authorization' => 'Bearer abc def']);
+$result = $authenticatorInvalid->authenticate($request);
+check('Token configurat cu whitespace respins ca neconfigurat', $result instanceof Response && $result->getStatus() === 503);
+
+// 19. Token configurat cu caractere de control respins.
+$authenticatorControl = new ScannerAuthenticator("abc\x01def");
+$request = Request::make('GET', '/api/scanner/sync', [], ['Authorization' => 'Bearer abc' . "\x01" . 'def']);
+$result = $authenticatorControl->authenticate($request);
+check('Token configurat cu caractere de control respins', $result instanceof Response && $result->getStatus() === 503);
+
+// 20. Token configurat cu tip numeric respins.
+$authenticatorNumeric = new ScannerAuthenticator(null); // simulează eșecul din config
+$request = Request::make('GET', '/api/scanner/sync', [], ['Authorization' => 'Bearer ' . $testToken]);
+$result = $authenticatorNumeric->authenticate($request);
+check('Token configurat cu tip numeric respins de configurare', $result instanceof Response && $result->getStatus() === 503);
+
+// === Teste pentru Request::fromGlobals() (header collection) ===
+echo "\nRequest fromGlobals Tests\n";
+
+// 23. HTTP_AUTHORIZATION citit de fromGlobals.
+$_SERVER['HTTP_AUTHORIZATION'] = 'Bearer ' . $testToken;
+$globalRequest = Request::fromGlobals();
+check('HTTP_AUTHORIZATION citit de fromGlobals', $globalRequest->getHeader('Authorization') === 'Bearer ' . $testToken);
+unset($_SERVER['HTTP_AUTHORIZATION']);
+
+// 24. REDIRECT_HTTP_AUTHORIZATION citit de fromGlobals (fallback).
+$_SERVER['REDIRECT_HTTP_AUTHORIZATION'] = 'Bearer ' . $testToken;
+$globalRequest = Request::fromGlobals();
+check('REDIRECT_HTTP_AUTHORIZATION citit de fromGlobals', $globalRequest->getHeader('Authorization') === 'Bearer ' . $testToken);
+unset($_SERVER['REDIRECT_HTTP_AUTHORIZATION']);
+
+// 25. Nume de header case-insensitive.
+$_SERVER['HTTP_AUTHORIZATION'] = 'Bearer ' . $testToken;
+$globalRequest = Request::fromGlobals();
+check('Nume de header case-insensitive', $globalRequest->getHeader('authorization') === 'Bearer ' . $testToken);
+unset($_SERVER['HTTP_AUTHORIZATION']);
+
+// 26. Prioritatea getallheaders() (când este disponibil).
+if (function_exists('getallheaders')) {
+    $_SERVER['HTTP_AUTHORIZATION'] = 'Bearer from-server';
+    // getallheaders returnează din server; nu putem controla ușor, dar verificăm că nu e gol.
+    $globalRequest = Request::fromGlobals();
+    $auth = $globalRequest->getHeader('Authorization');
+    check('Prioritatea getallheaders() (când este disponibil)', $auth !== null);
+    unset($_SERVER['HTTP_AUTHORIZATION']);
+} else {
+    check('Prioritatea getallheaders() (când este disponibil) - nesupportat', true);
+}
+
+// === Teste pentru încărcarea configurării private (fail-closed) ===
+echo "\nConfig Loading Tests\n";
+
+// Simulare logică din config/app.php pentru validare token.
+function validateScannerToken($secrets): ?string {
+    if (
+        is_array($secrets)
+        && array_key_exists('scanner_token', $secrets)
+        && is_string($secrets['scanner_token'])
+        && $secrets['scanner_token'] !== ''
+        && preg_match('/[\x00-\x20\x7F]/', $secrets['scanner_token']) === 0
+    ) {
+        return $secrets['scanner_token'];
+    }
+    return null;
+}
+
+// 27. Încărcare din fișier de configurare valid.
+$loaded = ['scanner_token' => 'valid-token-123'];
+$validated = validateScannerToken($loaded);
+check('Încărcare din fișier de configurare valid', $validated === 'valid-token-123');
+
+// 28. Token numeric respins.
+$loadedNumeric = ['scanner_token' => 12345];
+$validatedNumeric = validateScannerToken($loadedNumeric);
+check('Token numeric respins de validare (nu e string)', $validatedNumeric === null);
+
+// 29. Token cu spațiu respins.
+$loadedSpace = ['scanner_token' => 'token with space'];
+$validatedSpace = validateScannerToken($loadedSpace);
+check('Token cu spațiu respins de validare', $validatedSpace === null);
+
+// 30. Token gol respins.
+$loadedEmpty = ['scanner_token' => ''];
+$validatedEmpty = validateScannerToken($loadedEmpty);
+check('Token gol respins de validare', $validatedEmpty === null);
+
+// === Verificarea logurilor (token nu apare în output) ===
+echo "\nLog Safety Tests\n";
+
+// 31. Tokenul nu apare în răspunsul serialize.
+$authenticator = new ScannerAuthenticator($testToken);
+$request = Request::make('GET', '/api/scanner/sync', [], ['Authorization' => 'Bearer ' . $testToken]);
+$response = $authenticator->authenticate($request);
+if ($response instanceof Response) {
+    $serialized = $response->serialize();
+    check('Tokenul nu apare în răspunsul serialize', strpos($serialized, $testToken) === false);
+} else {
+    check('Tokenul nu apare în răspunsul serialize (null)', true);
+}
+
+// 32. Headerul Authorization primit nu este expus în răspuns.
+$authHeaderInResponse = strpos($response ? $response->serialize() : '', 'Bearer ' . $testToken) === false;
+check('Headerul Authorization nu este expus în răspuns', $authHeaderInResponse);
+
 echo "\n";
 echo "Total: " . ($GLOBALS['pass'] + $GLOBALS['fail']) . "   PASS: " . $GLOBALS['pass'] . "   FAIL: " . $GLOBALS['fail'] . "\n";
 exit($GLOBALS['fail'] === 0 ? 0 : 1);

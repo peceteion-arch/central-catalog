@@ -29,6 +29,14 @@ class ScannerAuthenticator
     }
 
     /**
+     * Returnează valoarea originală a tokenului configurat.
+     */
+    public function getOriginalToken(): ?string
+    {
+        return $this->token;
+    }
+
+    /**
      * Alege autentificarea bazată pe headerul Authorization al cererii.
      *
      * @return Response|null Răspuns la eșec; null la succes.
@@ -50,25 +58,9 @@ class ScannerAuthenticator
             return $this->unauthorized();
         }
 
-        // Parsează formatul "Bearer <token>".
-        $scheme = strtoupper(substr($authHeader, 0, 6));
-        $tokenValue = substr($authHeader, 6);
-
-        // Schema trebuie să fie Bearer (case-insensitive).
-        if ($scheme !== 'BEARER') {
-            return $this->unauthorized();
-        }
-
-        // Elimină spațiul de început după "Bearer".
-        $tokenValue = ltrim($tokenValue, ' ');
-
-        // Token gol → 401.
-        if ($tokenValue === '') {
-            return $this->unauthorized();
-        }
-
-        // Tokenul nu poate conține whitespace sau caractere de control în interior.
-        if (self::hasInvalidCharacters($tokenValue)) {
+        // Parsează formatul strict "Bearer <token>".
+        $tokenValue = '';
+        if (!self::parseBearer($authHeader, $tokenValue)) {
             return $this->unauthorized();
         }
 
@@ -100,6 +92,50 @@ class ScannerAuthenticator
     {
         // Caracterele de control: 0x00-0x1F, 0x7F; plus spațiul 0x20.
         return preg_match('/[\x00-\x20\x7F]/', $value) === 1;
+    }
+
+    /**
+     * Parsează strict formatul "Bearer <token>".
+     *
+     * @param string $authHeader Valoarea completă a headerului Authorization.
+     * @param string $tokenOutput Tokenul extras.
+     * @return bool True dacă formatul este corect; false în caz contrar.
+     */
+    private static function parseBearer(string $authHeader, string &$tokenOutput): bool
+    {
+        $tokenOutput = '';
+
+        // Trebuie să înceapă cu "Bearer " (case-insensitive).
+        // Verificăm lungimea minimă: "Bearer " (7) + cel puțin un caracter pentru token.
+        if (strlen($authHeader) < 8) {
+            return false;
+        }
+
+        // Schema trebuie să fie exact "Bearer" (case-insensitive).
+        if (stripos($authHeader, 'Bearer ') !== 0) {
+            return false;
+        }
+
+        // Separatorul trebuie să fie un singur spațiu (caracterul la indexul 6).
+        if ($authHeader[6] !== ' ') {
+            return false;
+        }
+
+        // Extragem tokenul după "Bearer ".
+        $tokenValue = substr($authHeader, 7);
+
+        // Tokenul nu poate conține whitespace sau caractere de control.
+        if (self::hasInvalidCharacters($tokenValue)) {
+            return false;
+        }
+
+        // Tokenul nu poate fi gol.
+        if ($tokenValue === '') {
+            return false;
+        }
+
+        $tokenOutput = $tokenValue;
+        return true;
     }
 
     /**
