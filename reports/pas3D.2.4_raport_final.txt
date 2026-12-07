@@ -1,0 +1,40 @@
+RAPORT FINAL PASUL 3D.2.4
+Data: 2026-12-07
+
+1. MODIFICĂRI EFECTUATE
+
+A. tests/migrations.php
+- Corectat testarea constrângerilor UNIQUE: se verifică explicit mesajul "UNIQUE constraint failed" din excepția PDOException.
+- Adăugate cele 3 scenarii de eroare pentru directorul de migrații:
+  A. Director inexistent
+  B. Director existent, dar gol
+  C. Director cu fișier SQL cu nume invalid
+  Fiecare scenarie folosește o bază SQLite temporară distinctă și verifică că tabela schema_migrations nu este creată.
+- Mutat verificarea izolării bazei reale: $realDbExistedBefore este acum citit imediat după încărcarea Config, înainte de a crea oricare conexiune temporară.
+- Adăugate verificări suplimentare: calea reală vs. căile temporare, existența fișierului înainte și după teste.
+- Cleanup: toate conexiunile temporare (inclusiv cele pentru directoarele invalide) sunt înregistrate și închise în final.
+- Utilizată conexiunea existentă pentru verificări interne de tip assertTableExists pentru a reduce lock-urile pe fișiere.
+
+2. REZULTATE TESTE
+
+| Comandă | Rezultat | Exit Code |
+|---------|----------|-----------|
+| php tests/migrations.php | PASS | 0 |
+| php tests/smoke.php | PASS | 0 |
+| php tests/config-dbpath.php | PASS | 0 |
+| php tests/log-dir.php | PASS | 0 |
+| php tests/test-500.php | PASS | 0 |
+| run-http-tests.ps1 | PASS | 0 |
+| Lint PHP | PASS | 0 |
+
+3. VERIFICĂRI FINALE
+
+- Constrângeri UNIQUE: Confirmat că toate verificările de UNIQUE utilizează mesajul corect din SQLite.
+- Erori de migrare: Confirmate 3 scenarii (inexistent, gol, nume invalid) cu baze separate.
+- Izolare: Confirmat că testele nu ating baza de date reală și fișierul nu este creat/modificat.
+- Curățare: Confirmat că toate directoarele temporare sunt eliminate fizic la final (fără așteptare sau procese secundare).
+
+4. LINT PHP
+Toate fișierele PHP din proiect (inclusiv tests/fixtures/) au fost verificate: No syntax errors detected.
+
+Status: ETAPĂ FINALIZATĂ CU SUCCES.
