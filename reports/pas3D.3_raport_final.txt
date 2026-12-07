@@ -1,0 +1,54 @@
+RAPORT FINAL PASUL 3D.3
+Data: 2026-12-07
+
+1. FIȘIERE CREATE
+- config/secrets.php (token generat automat cu random_bytes(32), stocat local, ignorat de Git)
+- src/Security/ScannerAuthenticator.php (componenta de autentificare Bearer)
+- tests/scanner-auth.php (teste complete pentru 14 scenarii)
+
+2. FIȘIERE MODIFICATE
+- config/app.php: adăugată încărcarea siguranței a tokenului din secrets.php; expus ca cheie 'scanner_token'
+- src/Http/Request.php: extins cu suport pentru headere (proprietate, constructor, fromGlobals, make, getHeader, normalizeHeaderKeys)
+- .gitignore: adăugat /config/secrets.php
+
+3. MECANISM DE AUTENTIFICARE
+- Se citește headerul Authorization din Request (case-insensitive).
+- Se verifică schema Bearer (case-insensitive).
+- Tokenul este extras după spațiul care urmează după "Bearer".
+- Comparația se face cu hash_equals() pentru a evita atacurile de tip timing.
+- Se respinge: header absent, token gol, schema malformată, caractere de control, diferențe de capitalizare.
+- Răspunsuri: 503 (neconfigurat), 401 (token invalid/absent), cu headerul WWW-Authenticate: Bearer.
+- Nu se loghează niciodată tokenul sau valoarea primită.
+
+4. LOCAȚIA TOKENULUI LOCAL
+- Tokenul se află în: E:\central-catalog\config\secrets.php
+- Format: return ['scanner_token' => '...'];
+
+5. CONFIRMARE GIT
+- config/secrets.php este marcat ca "Untracked" în git status.
+- Este ignorat explicit prin /config/secrets.php în .gitignore.
+- Nu a fost adăugat niciodată în repository.
+
+6. REZULTATE TESTE
+
+| Comandă | Rezultat | Exit Code |
+|---------|----------|-----------|
+| php tests/scanner-auth.php | 14 PASS / 0 FAIL | 0 |
+| php tests/migrations.php | Toate testele au trecut | 0 |
+| php tests/smoke.php | 15 PASS / 0 FAIL | 0 |
+| php tests/config-dbpath.php | 7 PASS / 0 FAIL | 0 |
+| php tests/log-dir.php | Toate testele au trecut | 0 |
+| php tests/test-500.php | Toate testele au trecut | 0 |
+| run-http-tests.ps1 | Toate testele au trecut | 0 |
+
+7. LINT PHP
+- Toate fișierele PHP (inclusiv cele noi) au fost verificate: No syntax errors detected.
+
+8. VERIFICĂRI SUPLEMENTARE
+- /api/health funcționează în continuare (200).
+- Nu există token în fișiere urmărite de Git (git status arată secrets.php ca untracked).
+- Tokenul nu apare în loguri.
+- Nu au fost modificate migrațiile sau schema bazei de date.
+- Testele folosesc DB temporare, nu baza reală.
+
+Status: ETAPA 3D.3 FINALIZATĂ CU SUCCES.

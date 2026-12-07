@@ -22,14 +22,19 @@ class Request
     /** @var array<string, mixed> Parametri din query string. */
     private $query;
 
+    /** @var array<string, string> Headerele HTTP primite de la client. */
+    private $headers;
+
     /**
      * @param array<string, mixed> $query
+     * @param array<string, string> $headers
      */
-    public function __construct(string $method, string $path, array $query = [])
+    public function __construct(string $method, string $path, array $query = [], array $headers = [])
     {
-        $this->method = strtoupper($method);
-        $this->path   = self::normalizePath($path);
-        $this->query  = $query;
+        $this->method  = strtoupper($method);
+        $this->path    = self::normalizePath($path);
+        $this->query   = $query;
+        $this->headers = self::normalizeHeaderKeys($headers);
     }
 
     /**
@@ -43,17 +48,47 @@ class Request
         $uri = $_SERVER['REQUEST_URI'] ?? '/';
         $path = parse_url($uri, PHP_URL_PATH) ?: '/';
 
-        return new self($method, $path, $_GET ?? []);
+        $headers = self::collectHeadersFromGlobals();
+
+        return new self($method, $path, $_GET ?? [], $headers);
+    }
+
+    private static function collectHeadersFromGlobals(): array
+    {
+        $headers = [];
+
+        // Folosim getallheaders() când este disponibil.
+        if (function_exists('getallheaders')) {
+            $rawHeaders = getallheaders();
+            if (is_array($rawHeaders)) {
+                foreach ($rawHeaders as $name => $value) {
+                    $headers[strtolower((string)$name)] = is_array($value) ? implode(', ', $value) : (string)$value;
+                }
+            }
+        }
+
+        // Fallback pentru Authorization (când este trimis de către un proxy sau server PHP).
+        if (!isset($headers['authorization']) && isset($_SERVER['HTTP_AUTHORIZATION'])) {
+            $headers['authorization'] = (string)$_SERVER['HTTP_AUTHORIZATION'];
+        }
+
+        // Fallback pentru Apache/CGI care poate pune header-ul aici.
+        if (!isset($headers['authorization']) && isset($_SERVER['REDIRECT_HTTP_AUTHORIZATION'])) {
+            $headers['authorization'] = (string)$_SERVER['REDIRECT_HTTP_AUTHORIZATION'];
+        }
+
+        return $headers;
     }
 
     /**
      * Construiește un Request din date explicite (folosit în teste).
      *
      * @param array<string, mixed> $query
+     * @param array<string, string> $headers
      */
-    public static function make(string $method, string $path, array $query = []): self
+    public static function make(string $method, string $path, array $query = [], array $headers = []): self
     {
-        return new self($method, $path, $query);
+        return new self($method, $path, $query, $headers);
     }
 
     public function getMethod(): string
@@ -72,6 +107,25 @@ class Request
     public function getQuery(): array
     {
         return $this->query;
+    }
+
+    /**
+     * Returnează valoarea unui header (case-insensitive).
+     * Dacă headerul nu este prezent, returnează null.
+     */
+    public function getHeader(string $name): ?string
+    {
+        $key = strtolower($name);
+        // Numele headerelor sunt stocate cu chei lowercase.
+        return $this->headers[$key] ?? null;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function getHeaders(): array
+    {
+        return $this->headers;
     }
 
     /**
@@ -100,5 +154,20 @@ class Request
         }
 
         return $path === '' ? '/' : $path;
+    }
+
+    /**
+     * Normalizează cheile headerelor la lowercase pentru acces case-insensitive.
+     *
+     * @param array<string, string> $headers
+     * @return array<string, string>
+     */
+    private static function normalizeHeaderKeys(array $headers): array
+    {
+        $normalized = [];
+        foreach ($headers as $name => $value) {
+            $normalized[strtolower((string)$name)] = is_array($value) ? implode(', ', $value) : (string)$value;
+        }
+        return $normalized;
     }
 }

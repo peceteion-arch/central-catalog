@@ -45,11 +45,23 @@ if ($logDir === false || trim($logDir) === '') {
     $logDir = $baseDir . '/var/log';
 }
 
+// Secretul pentru autentificarea scannerului.
+// Se încarcă în siguranță doar dacă fișierul există; nu este afișat în răspunsuri HTTP.
+$scannerToken = null;
+$secretsPath = $baseDir . '/config/secrets.php';
+if (file_exists($secretsPath)) {
+    $secrets = include $secretsPath;
+    if (is_array($secrets) && isset($secrets['scanner_token'])) {
+        $scannerToken = $secrets['scanner_token'];
+    }
+}
+
 return [
-    'env'        => $appEnv,
-    'base_path'  => $baseDir,
-    'public_path'=> $baseDir . '/public',
-    'db_path'    => $dbPath,
-    'log_dir'    => $logDir,
-    'log_file'   => $logDir . '/app.log',
+    'env'            => $appEnv,
+    'base_path'      => $baseDir,
+    'public_path'    => $baseDir . '/public',
+    'db_path'        => $dbPath,
+    'log_dir'        => $logDir,
+    'log_file'       => $logDir . '/app.log',
+    'scanner_token'  => $scannerToken,
 ];
