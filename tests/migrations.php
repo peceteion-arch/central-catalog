@@ -20,6 +20,7 @@ $baseDir = dirname(__DIR__);
 $failures = 0;
 $tempDirs = [];
 $tempDbPaths = [];
+$tempConnections = []; // Connection objects
 $tempConnectionEntries = []; // [Connection, string path]
 $colInfoStmts = [];
 
@@ -100,6 +101,27 @@ function assertFkConstraintsExist(string $dbPath, array $tables): int
         return $count;
     } catch (\Throwable $e) {
         return 0;
+    }
+}
+
+function assertNoTablesCreated(string $dbPath, array $tables): bool
+{
+    try {
+        $pdo = new PDO('sqlite:' . $dbPath);
+        $totalTables = (int)$pdo->query("SELECT COUNT(*) FROM sqlite_master WHERE type='table'")->fetchColumn();
+        foreach ($tables as $table) {
+            $stmt = $pdo->prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?");
+            $stmt->execute([$table]);
+            if ($stmt->fetch(PDO::FETCH_ASSOC)) {
+                $pdo = null;
+                return false;
+            }
+            $stmt = null;
+        }
+        $pdo = null;
+        return $totalTables === 0;
+    } catch (\Throwable $e) {
+        return false;
     }
 }
 
@@ -353,15 +375,32 @@ try {
     $tempConnectionEntries[] = [$rollbackConnection, $rollbackDbPath];
     $rollbackMigrator = new Migrator($rollbackConnection, $rollbackMigrationsDir);
 
+    $rollbackErrorCaught = false;
+    $rollbackErrorContext = '';
     try {
         $rollbackMigrator->migrate();
-        check(false, "Expected migration to fail");
     } catch (\Throwable $e) {
-        check(true, "Migrator reported error");
+        $rollbackErrorCaught = true;
+        $rollbackErrorContext = $e->getMessage();
     }
+    check(
+        $rollbackErrorCaught && stripos($rollbackErrorContext, "a eșuat") !== false && stripos($rollbackErrorContext, "002-failing-test") !== false,
+        "Exception is produced by the failing migration",
+        "error: " . substr($rollbackErrorContext, 0, 100)
+    );
 
     check(!assertTableExists($rollbackDbPath, 'failing_test'), "Failed migration's table was rolled back");
     check(!assertTableExists($rollbackDbPath, 'sources'), "No business table created after rollback");
+    // Verify the specific failed version was not recorded in schema_migrations
+    $rollbackPdo = new PDO('sqlite:' . $rollbackDbPath);
+    $stmt = $rollbackPdo->query("SELECT COUNT(*) FROM schema_migrations WHERE version = '002-failing-test'");
+    $failedVersionCount = (int)$stmt->fetchColumn();
+    $stmt = null;
+    $rollbackPdo = null;
+    check(
+        $failedVersionCount === 0,
+        "Failed migration was not recorded in schema_migrations"
+    );
 
     $rollbackMigrator = null;
     $rollbackConnection = null;
@@ -369,6 +408,15 @@ try {
 
     // === Test 11: Invalid migration directories ===
     echo "12. Testarea directorului de migrații invalid\n";
+
+    $businessTables = [
+        'schema_migrations',
+        'sources',
+        'channels',
+        'source_channels',
+        'source_streams',
+        'scan_runs',
+    ];
 
     // A. Director inexistent
     $invalidDirDbPath = $tmpDir . DIRECTORY_SEPARATOR . 'invalid-dir.sqlite';
@@ -387,8 +435,10 @@ try {
             "error: " . substr($e->getMessage(), 0, 100)
         );
     }
-    check(!assertTableExists($invalidDirDbPath, 'schema_migrations'), "No schema_migrations created (non-existent dir)");
-    check(!assertTableExists($invalidDirDbPath, 'sources'), "No business table created (non-existent dir)");
+    check(
+        assertNoTablesCreated($invalidDirDbPath, $businessTables),
+        "No tables created for non-existent directory (total tables = 0)"
+    );
 
     $invalidDirMigrator = null;
     $invalidDirConn = null;
@@ -413,8 +463,10 @@ try {
             "error: " . substr($e->getMessage(), 0, 100)
         );
     }
-    check(!assertTableExists($emptyDbPath, 'schema_migrations'), "No schema_migrations created (empty dir)");
-    check(!assertTableExists($emptyDbPath, 'sources'), "No business table created (empty dir)");
+    check(
+        assertNoTablesCreated($emptyDbPath, $businessTables),
+        "No tables created for empty directory (total tables = 0)"
+    );
 
     $emptyMigrator = null;
     $emptyConn = null;
@@ -440,8 +492,10 @@ try {
             "error: " . substr($e->getMessage(), 0, 100)
         );
     }
-    check(!assertTableExists($invalidNameDbPath, 'schema_migrations'), "No schema_migrations created (invalid names)");
-    check(!assertTableExists($invalidNameDbPath, 'sources'), "No business table created (invalid names)");
+    check(
+        assertNoTablesCreated($invalidNameDbPath, $businessTables),
+        "No tables created for invalid naming (total tables = 0)"
+    );
 
     $invalidNameMigrator = null;
     $invalidNameConn = null;

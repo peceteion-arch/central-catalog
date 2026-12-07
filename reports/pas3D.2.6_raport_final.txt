@@ -1,0 +1,38 @@
+RAPORT FINAL PASUL 3D.2.6
+Data: 2026-12-07
+
+1. TESTE DIRECToare INVALIDE
+Pentru fiecare scenariu (inexistent/gol/nume invalide):
+- Se verifică tipul și motivul erorii.
+- Se verifică că niciuna dintre tabelele [schema_migrations, sources, channels, source_channels, source_streams, scan_runs] nu a fost creată.
+- Se verifică numărul total de tabele din sqlite_master = 0.
+
+2. TEST ROLLBACK
+- Se verifică că excepția este produsă efectiv de migrarea invalidă (contextul erorii conține "a eșuat" și numele migrației).
+- Se verifică că tabela failing_test nu există.
+- Se verifică că tabela sources nu există.
+- Se verifică că versiunea migrării eșuate nu apare în schema_migrations.
+
+3. INIȚIALIZAREA ȘI CLEANUP-UL CONEXIUNILOR
+- $tempConnections este inițializat explicit.
+- Toate conexiunile sunt înregistrate împreună cu calea lor.
+- În final: toate conexiunile sunt închise, referințele PDO sunt eliberate, directoarele sunt verificate fizic.
+- Orice eroare produce FAIL și exit code 1.
+
+4. REZULTATE TESTE
+
+| Comandă | Rezultat | Exit Code |
+|---------|----------|-----------|
+| php tests/migrations.php | PASS | 0 |
+| php tests/smoke.php | PASS | 0 |
+| php tests/config-dbpath.php | PASS | 0 |
+| php tests/log-dir.php | PASS | 0 |
+| php tests/test-500.php | PASS | 0 |
+| run-http-tests.ps1 | PASS | 0 |
+| Lint PHP | PASS | 0 |
+
+5. VERIFICARE FIZICĂ
+- Directoarele temporare "catalog-migrate-*" nu mai există în %TEMP%.
+- Baza de date reală nu a fost modificată (existența, dimensiunea, mtime).
+
+Status: ETAPĂ FINALIZATĂ CU SUCCES.

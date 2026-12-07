@@ -1,0 +1,88 @@
+# PASUL 3D.2.6 — Închiderea ultimelor lacune din testele de migrare
+
+Lucrează direct în `E:\central-catalog`.
+
+Acționează ca senior PHP developer. Am verificat commit-ul `2ef6d91241dc4f5912c260e4b479247251a3f123`.
+
+Implementarea migratorului și schema SQL nu necesită modificări. Corectează exclusiv `tests/migrations.php`.
+
+## 1. Testele pentru directoare invalide
+
+Pentru fiecare dintre cele trei scenarii:
+- director inexistent;
+- director existent, dar gol;
+- director cu fișier SQL cu nume invalid;
+
+verifică explicit că nu au fost create:
+- `schema_migrations`;
+- `sources`;
+- `channels`;
+- `source_channels`;
+- `source_streams`;
+- `scan_runs`.
+
+Verifică și numărul total de tabele din `sqlite_master`: trebuie să fie zero după eșecul validării directorului.
+
+Nu accepta verificarea doar a două tabele.
+
+## 2. Testul de rollback
+
+În testul migrării eșuate:
+
+- verifică faptul că excepția este produsă efectiv de migrarea invalidă;
+- verifică faptul că tabela `failing_test` nu există după rollback;
+- verifică faptul că tabela `sources` nu există;
+- verifică faptul că versiunea migrării eșuate nu apare în `schema_migrations`;
+- verifică faptul că nu a fost înregistrată migrarea eșuată.
+
+Nu accepta o excepție generică fără verificarea contextului.
+
+## 3. Inițializarea și cleanup-ul conexiunilor
+
+Inițializează explicit `$tempConnections` lângă celelalte liste de test.
+
+Păstrează înregistrarea fiecărei conexiuni și a căii SQLite corespunzătoare.
+
+Asigură-te că toate conexiunile sunt închise în `finally`, iar referințele PDO/PDOStatement sunt eliberate înainte de ștergerea directoarelor.
+
+Nu elimina verificările deja existente.
+
+## 4. Restricții
+
+- Modifică numai `tests/migrations.php`.
+- Nu modifica `Migrator.php`.
+- Nu modifica `Connection.php`.
+- Nu modifica schema SQL.
+- Nu modifica proiectul `tvul`.
+- Nu adăuga dependențe.
+- Nu implementa autentificarea sau sincronizarea.
+- Nu face commit și nu da push.
+- Ignoră fișierele `.txt`.
+
+## 5. Testare obligatorie
+
+Rulează:
+
+`E:\RUN\php80\php.exe tests\migrations.php`
+
+`E:\RUN\php80\php.exe tests\smoke.php`
+
+`E:\RUN\php80\php.exe tests\config-dbpath.php`
+
+`E:\RUN\php80\php.exe tests\log-dir.php`
+
+`E:\RUN\php80\php.exe tests\test-500.php`
+
+`powershell -ExecutionPolicy Bypass -File tests\run-http-tests.ps1`
+
+Rulează PHP lint pentru toate fișierele PHP, inclusiv fixtures.
+
+Verifică fizic:
+- dispariția directoarelor temporare;
+- absența fișierelor temporare rămase;
+- integritatea bazei reale;
+- exit code 0 pentru fiecare comandă.
+
+La final, prezintă fișierul modificat, rezultatele exacte ale testelor și exit code-urile.
+
+Nu declara PASUL 3D.2 finalizat dacă există teste lipsă sau eșuate.
