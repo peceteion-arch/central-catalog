@@ -1,0 +1,41 @@
+RAPORT FINAL PASUL 3D.2.3
+Data: 2026-12-07
+
+1. MODIFICĂRI EFECTUATE
+
+A. src/Database/Connection.php
+- Adăugată metoda close() pentru eliberarea referinței PDO ($this->pdo = null).
+- Actualizat tipul proprietății private ?PDO $pdo (compatibil PHP 8.0).
+- Adăugată verificare în getPdo() și isForeignKeysEnabled() pentru conexiuni închise.
+
+B. tests/migrations.php
+- Rescris mecanismul de cleanup: eliminat procesul copil (proc_open, sleep, cleanup.php).
+- Implementat cleanup sincron în blocul finally.
+- Toate conexiunile sunt înregistrate în $tempConnections și închise explicit prin close() înainte de ștergerea fișierelor.
+- Toate referințele locale la PDO și PDOStatement sunt setate pe null înainte de cleanup.
+- Verificarea izolării bazei reale a fost corectată: verifică fizic că nicio cale temporară nu coincide cu db_path din Config și că fișierul real nu este creat/modificat.
+- Adăugat raport de FAIL dacă ștergerea unui director temporar eșuează.
+
+2. REZULTATE TESTE
+
+| Comandă | Rezultat | Exit Code |
+|---------|----------|-----------|
+| php tests/migrations.php | PASS | 0 |
+| php tests/smoke.php | PASS | 0 |
+| php tests/config-dbpath.php | PASS | 0 |
+| php tests/log-dir.php | PASS | 0 |
+| php tests/test-500.php | PASS | 0 |
+| run-http-tests.ps1 | PASS | 0 |
+| Lint PHP | PASS | 0 |
+
+3. VERIFICĂRI FINALE
+
+- Închiderea reală a conexiunilor: Confirmat. Fișierele SQLite nu mai sunt blocate pe Windows în timpul cleanup-ului.
+- Eliminarea procesului copil: Confirmat. Cleanup-ul se face acum sincron și curat.
+- Izolarea bazei reale: Confirmat. Testele rulează exclusiv pe baze temporare, fără a atinge var/data/app.sqlite.
+- Curățare fizică: Confirmat. După rularea tests/migrations.php, nu mai rămân directoare "catalog-migrate-*" în %TEMP%.
+
+4. LINT PHP
+Toate fișierele PHP din proiect (inclusiv tests/fixtures/) au fost verificate: No syntax errors detected.
+
+Status: ETAPĂ FINALIZATĂ CU SUCCES.
