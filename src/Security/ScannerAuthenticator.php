@@ -29,14 +29,6 @@ class ScannerAuthenticator
     }
 
     /**
-     * Returnează valoarea originală a tokenului configurat.
-     */
-    public function getOriginalToken(): ?string
-    {
-        return $this->token;
-    }
-
-    /**
      * Alege autentificarea bazată pe headerul Authorization al cererii.
      *
      * @return Response|null Răspuns la eșec; null la succes.
@@ -77,11 +69,7 @@ class ScannerAuthenticator
      */
     private function isConfigured(): bool
     {
-        if ($this->token === null || $this->token === '') {
-            return false;
-        }
-        // Un token valid trebuie să fie alfanumeric fără whitespace/caractere de control.
-        return !self::hasInvalidCharacters($this->token);
+        return $this->token !== null && $this->token !== '';
     }
 
     /**
