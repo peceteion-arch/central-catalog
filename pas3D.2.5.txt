@@ -1,0 +1,138 @@
+# PASUL 3D.2.5 — Restaurarea testelor eliminate și completarea izolării
+
+Lucrează în `E:\central-catalog`.
+
+Am verificat commit-ul `3fba0fdd45e89893c9cd21cf55d152b1fe7b7dac`.
+
+Implementarea actuală din `Migrator.php`, schema SQL și `Connection.php` nu necesită modificări pentru această etapă.
+
+Problema este în `tests/migrations.php`: ultima modificare a eliminat mai multe verificări existente și a lăsat incompletă verificarea izolării bazei reale.
+
+## 1. Restaurează testele eliminate
+
+Păstrează toate testele care existau înainte de commit-ul 3fba0fd:
+
+- verificarea tuturor coloanelor celor 6 tabele;
+- verificarea constrângerilor UNIQUE din schema SQL;
+- verificarea foreign keys din schema SQL;
+- verificarea tipului INTEGER pentru schema_version;
+- verificarea existenței foreign keys;
+- verificarea idempotency prin a doua execuție reală a Migrator;
+- verificarea rollback-ului unei migrări care eșuează.
+
+Nu înlocui aceste verificări cu verificări simplificate.
+
+## 2. Testele UNIQUE
+
+Păstrează verificarea explicită a mesajului SQLite `UNIQUE constraint failed`.
+
+Pentru `UNIQUE(source_id, scan_id)`:
+- aceeași valoare scan_id pentru două surse diferite trebuie acceptată;
+- aceeași pereche source_id + scan_id trebuie refuzată.
+
+Pentru `UNIQUE(source_id, source_channel_key)`:
+- aceeași cheie pentru două surse diferite trebuie acceptată;
+- aceeași pereche source_id + source_channel_key trebuie refuzată.
+
+Nu accepta orice PDOException.
+
+## 3. Testele pentru directoare invalide
+
+Păstrează cele trei scenarii:
+- director inexistent;
+- director existent, dar gol;
+- director cu fișier SQL cu nume invalid.
+
+Fiecare scenariu trebuie să folosească o bază temporară separată.
+
+Verifică:
+- tipul și motivul erorii;
+- lipsa tabelei schema_migrations;
+- lipsa tuturor tabelelor de business;
+- faptul că baza temporară nu a fost modificată de Migrator înainte de validarea directorului.
+
+## 4. Repară complet izolarea bazei reale
+
+Elimină obligatoriu:
+
+`check(true, "No Connection was opened to real app DB")`
+
+Nu accept această verificare tautologică.
+
+Implementă verificări reale:
+
+A. Imediat după `Config::load()`:
+- citește db_path;
+- normalizează calea;
+- salvează dacă fișierul există;
+- dacă există, salvează dimensiunea și filemtime.
+
+B. Înregistrează explicit toate căile folosite de testele SQLite.
+
+C. Înregistrează fiecare obiect Connection temporar împreună cu calea transmisă constructorului. Verifică explicit că niciunul nu folosește calea reală.
+
+D. Compară căile normalizate, inclusiv diferențele de separator și majuscule/minuscule pe Windows.
+
+E. La final, verifică:
+- existența fișierului real;
+- dimensiunea dacă exista inițial;
+- filemtime dacă exista inițial;
+- că niciuna dintre căile temporare nu coincide cu db_path.
+
+Nu deschide și nu interoga baza reală.
+
+Nu crea nimic în var/data.
+
+## 5. Cleanup
+
+Păstrează `Connection::close()` și cleanup-ul sincron.
+
+Toate conexiunile temporare trebuie închise în finally.
+
+Eliberează PDO și PDOStatement înainte de ștergerea fișierelor.
+
+Verifică efectiv că toate directoarele temporare au dispărut.
+
+Orice eroare de cleanup trebuie să producă FAIL și exit code 1.
+
+Nu folosi proc_open, sleep sau operatorul @.
+
+## 6. Restricții
+
+Modifică exclusiv `tests/migrations.php`, dacă nu există un motiv tehnic demonstrabil pentru alt fișier.
+
+Nu modifica Migrator.php, Connection.php sau schema SQL.
+
+Nu elimina teste existente pentru a simplifica implementarea.
+
+Nu modifica proiectul tvul.
+
+Nu adăuga dependențe.
+
+Nu implementa încă autentificarea sau sincronizarea.
+
+Nu face commit și nu da push.
+
+## 7. Testare obligatorie
+
+Rulează:
+
+`E:\RUN\php80\php.exe tests\migrations.php`
+
+`E:\RUN\php80\php.exe tests\smoke.php`
+
+`E:\RUN\php80\php.exe tests\config-dbpath.php`
+
+`E:\RUN\php80\php.exe tests\log-dir.php`
+
+`E:\RUN\php80\php.exe tests\test-500.php`
+
+`powershell -ExecutionPolicy Bypass -File tests\run-http-tests.ps1`
+
+Rulează PHP lint pentru toate fișierele PHP, inclusiv fixtures.
+
+Verifică fizic cleanup-ul și integritatea bazei reale.
+
+Raportează separat rezultatele și exit code-urile.
+
+Nu declara etapa închisă dacă ai eliminat sau simplificat verificări existente.

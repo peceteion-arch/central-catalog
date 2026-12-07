@@ -1,0 +1,59 @@
+RAPORT FINAL PASUL 3D.2.5
+Data: 2026-12-07
+
+1. RESTAURARE TESTE ELIMINATE
+
+A. tests/migrations.php
+- Restaurate verificările tuturor coloanelor din cele 6 tabele (sources, channels, source_channels, source_streams, scan_runs, schema_migrations).
+- Restaurată verificarea constrângerilor UNIQUE din schema SQL (prin teste de date).
+- Restaurată verificarea prezenței foreign keys în schemă (count via PRAGMA foreign_key_list).
+- Restaurată verificarea tipului INTEGER pentru schema_version.
+- Restaurată verificarea existenței foreign keys (PRAGMA foreign_keys = ON).
+- Restaurată verificarea idempotency prin a doua execuție a Migrator.
+- Restaurată verificarea rollback-ului unei migrări care eșuează.
+
+2. TESTE UNIQUE
+- UNIQUE(source_id, scan_id): scan_id identic pentru două surse = acceptat; perechea (source_id, scan_id) duplicată = refuzată cu mesajul explicit "UNIQUE constraint failed".
+- UNIQUE(source_id, source_channel_key): cheie identică pentru două surse = acceptată; perechea (source_id, source_channel_key) duplicată = refuzată cu mesajul explicit "UNIQUE constraint failed".
+- Nu se acceptă o excepție generică; se verifică tipul specific de eroare.
+
+3. TESTE DIRECToare INVALIDE
+Pentru fiecare scenariu (inexistent / gol / fișier SQL cu nume invalid):
+- Se folosește o bază SQLite temporară separată.
+- Se verifică tipul și motivul erorii (mesajul specific din Migrator).
+- Se verifică că tabela schema_migrations nu a fost creată.
+- Se verifică că nicio tabelă de business nu a fost creată.
+
+4. IZOLAREA BAZEI REALE
+- Eliminat check tautologicul "No Connection was opened to real app DB".
+- A. Imediat după Config::load(): salvată calea db_path (normalizată), existența, dimensiunea și mtime-ul fișierului.
+- B. Înregistrate explicit toate căile SQLite temporare.
+- C. Înregistrat fiecare obiect Connection temporar împreună cu calea transmisă constructorului.
+- D. Comparare căi normalizate (separatori + majuscule/minuscule pe Windows).
+- E. La final: existența, dimensiunea și mtime-ul fișierului real nu s-au modificat.
+- Nu s-a deschis nicio conexiune către baza reală.
+
+5. CLEANUP
+- Toate conexiunile temporare sunt închise în final.
+- Referințele PDO și PDOStatement sunt eliberate înainte de ștergerea fișierelor.
+- Toate directoarele temporare sunt verificate ca dispărute fizic.
+- Orice eroare de cleanup produce FAIL și exit code 1.
+- Nu s-a folosit proc_open, sleep sau operatorul @.
+
+6. REZULTATE TESTE
+
+| Comandă | Rezultat | Exit Code |
+|---------|----------|-----------|
+| php tests/migrations.php | PASS | 0 |
+| php tests/smoke.php | PASS | 0 |
+| php tests/config-dbpath.php | PASS | 0 |
+| php tests/log-dir.php | PASS | 0 |
+| php tests/test-500.php | PASS | 0 |
+| run-http-tests.ps1 | PASS | 0 |
+| Lint PHP (toate fișierele) | PASS | 0 |
+
+7. VERIFICARE FIZICĂ CLEANUP
+- După rularea tests/migrations.php, nu mai există nicio directoră "catalog-migrate-*" în %TEMP%.
+- Baza de date reală nu a fost creată sau modificată.
+
+Status: ETAPĂ FINALIZATĂ CU SUCCES.
