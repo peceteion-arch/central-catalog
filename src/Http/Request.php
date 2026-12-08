@@ -13,6 +13,9 @@ namespace CentralCatalog\Http;
  */
 class Request
 {
+    /** Limite pentru dimensiunea corpului cererii (2 MB). */
+    const MAX_BODY_SIZE = 2 * 1024 * 1024;
+
     /** @var string Metoda HTTP maiusculă (GET, POST, ...). */
     private $method;
 
@@ -25,16 +28,21 @@ class Request
     /** @var array<string, string> Headerele HTTP primite de la client. */
     private $headers;
 
+    /** @var string|null Corpul brut al cererii (dacă există). */
+    private $body;
+
     /**
      * @param array<string, mixed> $query
      * @param array<string, string> $headers
+     * @param string|null $body Corpul brut al cererii.
      */
-    public function __construct(string $method, string $path, array $query = [], array $headers = [])
+    public function __construct(string $method, string $path, array $query = [], array $headers = [], ?string $body = null)
     {
         $this->method  = strtoupper($method);
         $this->path    = self::normalizePath($path);
         $this->query   = $query;
         $this->headers = self::normalizeHeaderKeys($headers);
+        $this->body    = $body;
     }
 
     /**
@@ -53,7 +61,16 @@ class Request
             $_SERVER
         );
 
-        return new self($method, $path, $_GET ?? [], $headers);
+        // Citim corpul cererii dacă există.
+        $body = null;
+        if ($method === 'POST' || $method === 'PUT' || $method === 'PATCH' || $method === 'DELETE') {
+            $rawBody = file_get_contents('php://input');
+            if ($rawBody !== false) {
+                $body = $rawBody;
+            }
+        }
+
+        return new self($method, $path, $_GET ?? [], $headers, $body);
     }
 
     /**
@@ -87,10 +104,11 @@ class Request
      *
      * @param array<string, mixed> $query
      * @param array<string, string> $headers
+     * @param string|null $body
      */
-    public static function make(string $method, string $path, array $query = [], array $headers = []): self
+    public static function make(string $method, string $path, array $query = [], array $headers = [], ?string $body = null): self
     {
-        return new self($method, $path, $query, $headers);
+        return new self($method, $path, $query, $headers, $body);
     }
 
     public function getMethod(): string
@@ -118,7 +136,6 @@ class Request
     public function getHeader(string $name): ?string
     {
         $key = strtolower($name);
-        // Numele headerelor sunt stocate cu chei lowercase.
         return $this->headers[$key] ?? null;
     }
 
@@ -128,6 +145,29 @@ class Request
     public function getHeaders(): array
     {
         return $this->headers;
+    }
+
+    /**
+     * Returnează corpul brut al cererii.
+     *
+     * @return string|null
+     */
+    public function getBody(): ?string
+    {
+        return $this->body;
+    }
+
+    /**
+     * Verifică dacă corpul depășește limita maximă.
+     *
+     * @return bool
+     */
+    public function exceedsBodyLimit(): bool
+    {
+        if ($this->body === null) {
+            return false;
+        }
+        return strlen($this->body) > self::MAX_BODY_SIZE;
     }
 
     /**

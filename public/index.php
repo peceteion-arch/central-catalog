@@ -34,6 +34,8 @@ use CentralCatalog\Http\ExceptionHandler;
 use CentralCatalog\Http\Request;
 use CentralCatalog\Http\Response;
 use CentralCatalog\Http\Router;
+use CentralCatalog\Security\ScannerAuthenticator;
+use CentralCatalog\Security\ScannerSyncHandler;
 
 // --- 1. Config ---
 $config = Config::load();
@@ -85,6 +87,21 @@ $router->register('GET', '/api/health', function (Request $req) use ($dbAvailabl
         return Response::serviceUnavailable('Baza de date nu este disponibilă.');
     }
     return Response::json($payload, 200);
+});
+
+// Rută POST /api/scanner/sync — sincronizare scanner.
+$router->register('POST', '/api/scanner/sync', function (Request $req) use ($dbAvailable, $config, $env): Response {
+    if (!$dbAvailable) {
+        return Response::serviceUnavailable('Baza de date nu este disponibilă.');
+    }
+
+    // Construiește obiectele necesare.
+    $connection = new Connection($config->get('db_path'));
+    $scannerToken = $config->get('scanner_token');
+    $authenticator = new ScannerAuthenticator($scannerToken);
+    $handler = new ScannerSyncHandler($authenticator, $connection);
+
+    return $handler->handle($req);
 });
 
 // --- 5. Dispatch ---
