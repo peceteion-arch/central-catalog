@@ -171,8 +171,53 @@ try {
     if (file_exists($tempSecrets)) unlink($tempSecrets);
 }
 
-// === Teste Request::fromGlobals() / collectHeaders() ===
-echo "\nRequest Headers Tests\n";
+// === Teste Request::fromGlobals() (integrare efectivă) ===
+echo "\nRequest fromGlobals Tests\n";
+
+// Salvăm starea inițială pentru restaurare obligatorie.
+$backupServer = $_SERVER;
+$backupGet = $_GET;
+
+try {
+    // Curățăm headerele relevante pentru a controla testul.
+    unset($_SERVER['HTTP_AUTHORIZATION'], $_SERVER['REDIRECT_HTTP_AUTHORIZATION']);
+
+    // 1. HTTP_AUTHORIZATION — fromGlobals() efectiv.
+    $_SERVER['REQUEST_METHOD'] = 'POST';
+    $_SERVER['REQUEST_URI'] = '/api/scanner/sync?verbose=1';
+    $_SERVER['HTTP_AUTHORIZATION'] = 'Bearer ' . $testToken;
+    $req = Request::fromGlobals();
+    check(
+        'fromGlobals: HTTP_AUTHORIZATION',
+        $req->getMethod() === 'POST'
+        && $req->getPath() === '/api/scanner/sync'
+        && $req->getHeader('Authorization') === 'Bearer ' . $testToken
+    );
+    unset($_SERVER['HTTP_AUTHORIZATION']);
+
+    // 2. REDIRECT_HTTP_AUTHORIZATION — fromGlobals() efectiv.
+    unset($_SERVER['HTTP_AUTHORIZATION']);
+    $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] = 'Bearer redirect-token';
+    $req = Request::fromGlobals();
+    check(
+        'fromGlobals: REDIRECT_HTTP_AUTHORIZATION',
+        $req->getHeader('Authorization') === 'Bearer redirect-token'
+    );
+    unset($_SERVER['REDIRECT_HTTP_AUTHORIZATION']);
+
+    // 3. Nume header case-insensitive prin fromGlobals.
+    $_SERVER['HTTP_AUTHORIZATION'] = 'Bearer mixed-case';
+    $req = Request::fromGlobals();
+    check(
+        'fromGlobals: header case-insensitive',
+        $req->getHeader('authorization') === 'Bearer mixed-case'
+    );
+    unset($_SERVER['HTTP_AUTHORIZATION']);
+} finally {
+    // Restaurare obligatorie.
+    $_SERVER = $backupServer;
+    $_GET = $backupGet;
+}
 
 $serverFallback = ['HTTP_AUTHORIZATION' => 'server-fallback'];
 $allHeaders = ['Authorization' => 'getallheaders-value'];
@@ -211,13 +256,16 @@ try {
     $authNoConf->authenticate(Request::make('GET', '/', [], ['Authorization' => 'Bearer ' . $testToken]));
 
     // Verificăm conținutul log-ului real.
+    // Documentare: ScannerAuthenticator nu are un mecanism propriu de logare.
+    // Logger::configure() doar configurează ini_set(error_log, ...), dar
+    // autentificatorul nu produce niciun mesaj de log în fluxul curent.
     if (file_exists($tempLogFile)) {
         $logContent = file_get_contents($tempLogFile);
         check('Log: token absent', strpos($logContent, $testToken) === false);
         check('Log: Authorization complet absent', strpos($logContent, 'Bearer ' . $testToken) === false);
     } else {
-        // Logul nu a fost creat — mecanismul e fail-open, dar tokenul nu a fost scris.
-        check('Log: fișierul nu a fost creat (secur)', true);
+        echo "  [INFO] Log: fișierul nu a fost creat — autentificarea nu are un mecanism propriu de logare.\n";
+        echo "         (ScannerAuthenticator nu scrie loguri; Logger::configure() doar setează error_log).\n";
     }
 } finally {
     if (file_exists($tempLogFile)) unlink($tempLogFile);
