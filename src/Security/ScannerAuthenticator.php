@@ -69,7 +69,12 @@ class ScannerAuthenticator
      */
     private function isConfigured(): bool
     {
-        return $this->token !== null && $this->token !== '';
+        if ($this->token === null || $this->token === '') {
+            return false;
+        }
+
+        // Un token valid nu poate conține whitespace sau caractere de control.
+        return !self::hasInvalidCharacters($this->token);
     }
 
     /**

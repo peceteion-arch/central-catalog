@@ -48,33 +48,35 @@ class Request
         $uri = $_SERVER['REQUEST_URI'] ?? '/';
         $path = parse_url($uri, PHP_URL_PATH) ?: '/';
 
-        $headers = self::collectHeadersFromGlobals();
+        $headers = self::collectHeaders(
+            function_exists('getallheaders') ? getallheaders() : [],
+            $_SERVER
+        );
 
         return new self($method, $path, $_GET ?? [], $headers);
     }
 
-    private static function collectHeadersFromGlobals(): array
+    /**
+     * @param array<string, mixed> $allHeaders
+     * @param array<string, mixed> $server
+     * @return array<string, string>
+     */
+    public static function collectHeaders(array $allHeaders, array $server): array
     {
         $headers = [];
 
-        // Folosim getallheaders() când este disponibil.
-        if (function_exists('getallheaders')) {
-            $rawHeaders = getallheaders();
-            if (is_array($rawHeaders)) {
-                foreach ($rawHeaders as $name => $value) {
-                    $headers[strtolower((string)$name)] = is_array($value) ? implode(', ', $value) : (string)$value;
-                }
-            }
+        foreach ($allHeaders as $name => $value) {
+            $headers[strtolower((string)$name)] = is_array($value) ? implode(', ', $value) : (string)$value;
         }
 
-        // Fallback pentru Authorization (când este trimis de către un proxy sau server PHP).
-        if (!isset($headers['authorization']) && isset($_SERVER['HTTP_AUTHORIZATION'])) {
-            $headers['authorization'] = (string)$_SERVER['HTTP_AUTHORIZATION'];
+        // Fallback pentru Authorization.
+        if (!isset($headers['authorization']) && isset($server['HTTP_AUTHORIZATION'])) {
+            $headers['authorization'] = (string)$server['HTTP_AUTHORIZATION'];
         }
 
         // Fallback pentru Apache/CGI care poate pune header-ul aici.
-        if (!isset($headers['authorization']) && isset($_SERVER['REDIRECT_HTTP_AUTHORIZATION'])) {
-            $headers['authorization'] = (string)$_SERVER['REDIRECT_HTTP_AUTHORIZATION'];
+        if (!isset($headers['authorization']) && isset($server['REDIRECT_HTTP_AUTHORIZATION'])) {
+            $headers['authorization'] = (string)$server['REDIRECT_HTTP_AUTHORIZATION'];
         }
 
         return $headers;
