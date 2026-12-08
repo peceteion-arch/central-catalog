@@ -10,7 +10,15 @@
 
 declare(strict_types=1);
 
+use CentralCatalog\Support\Config;
+
 $baseDir = dirname(__DIR__);
+
+// Încarcă clasa Config dacă nu este încă disponibile (de exemplu, când
+// acest fișier este includeat direct dintr-un context fără autoloader).
+if (!class_exists(Config::class)) {
+    require $baseDir . '/src/Support/Config.php';
+}
 
 // Mediul de execuție: development sau production.
 // Pe cPanel/Namecheap, definește APP_ENV=production (ex. prin .htaccess sau
@@ -46,26 +54,7 @@ if ($logDir === false || trim($logDir) === '') {
 }
 
 // Secretul pentru autentificarea scannerului.
-// Se încarcă în siguranță doar dacă fișierul există; nu este afișat în răspunsuri HTTP.
-$scannerToken = null;
-$secretsPath = $baseDir . '/config/secrets.php';
-
-if (is_file($secretsPath)) {
-    try {
-        $secrets = @include $secretsPath;
-        if (
-            is_array($secrets)
-            && array_key_exists('scanner_token', $secrets)
-            && is_string($secrets['scanner_token'])
-            && $secrets['scanner_token'] !== ''
-            && preg_match('/[\x00-\x20\x7F]/', $secrets['scanner_token']) === 0
-        ) {
-            $scannerToken = $secrets['scanner_token'];
-        }
-    } catch (\Throwable $e) {
-        $scannerToken = null;
-    }
-}
+$scannerToken = Config::loadScannerToken($baseDir . '/config/secrets.php');
 
 return [
     'env'            => $appEnv,
