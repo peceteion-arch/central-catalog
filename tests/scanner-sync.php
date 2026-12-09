@@ -132,8 +132,8 @@ function makeValidPayload(array $overrides = []): array
         'scan_id'         => 'scan-001',
         'scanner_version' => '1.0.0',
         'source'          => ['key' => 'src', 'name' => 'Source', 'type' => 'iptv'],
-        'started_at'      => '2024-01-15 10:00:00',
-        'finished_at'     => '2024-01-15 10:01:00',
+        'started_at'      => '2024-01-15T10:00:00Z',
+        'finished_at'     => '2024-01-15T10:01:00Z',
         'channels'        => [
             [
                 'source_channel_key' => 'ch-1',
@@ -401,7 +401,8 @@ $request = Request::make('POST', '/api/scanner/sync', [], ['Authorization' => 'B
 $handler->handle($request);
 $request = Request::make('POST', '/api/scanner/sync', [], ['Authorization' => 'Bearer ' . $token], json_encode($payload));
 $response = $handler->handle($request);
-check('18. Retransmiere - duplicate=true', json_decode($response->serialize(), true)['duplicate'] === true);
+$data = json_decode($response->serialize(), true);
+check('18. Retransmiere - duplicate=true', ($data['duplicate'] ?? false) === true);
 $streamCount = (int)$conn->getPdo()->query("SELECT COUNT(*) FROM source_streams")->fetchColumn();
 check('18b. Fără duplicate streamuri', $streamCount === 1);
 cleanupDb($ctx, $conn);
@@ -417,8 +418,9 @@ $handler->handle($request);
 $payload2 = makeValidPayload(['source' => ['key' => 'source-b', 'name' => 'B', 'type' => 'iptv']]);
 $request = Request::make('POST', '/api/scanner/sync', [], ['Authorization' => 'Bearer ' . $token], json_encode($payload2));
 $response = $handler->handle($request);
+$data19 = json_decode($response->serialize(), true);
 check('19. scan_id pentru sursă diferită - 200', $response->getStatus() === 200);
-check('19b. duplicate = false', json_decode($response->serialize(), true)['duplicate'] === false);
+check('19b. duplicate = false', ($data19['duplicate'] ?? true) === false);
 cleanupDb($ctx, $conn);
 
 // 20. Marcarea canalelor lipsă fără ștergere
@@ -564,7 +566,7 @@ cleanupDb($ctx, $conn);
 echo "\nPayloadValidator Direct Tests\n";
 
 // Timestamp invalid - 99:99:99
-$result = PayloadValidator::validate(json_encode(makeValidPayload(['started_at' => '2024-01-01 99:99:99'])));
+$result = PayloadValidator::validate(json_encode(makeValidPayload(['started_at' => '2024-01-01T99:99:99Z'])));
 check('26. Timestamp 99:99:99 invalid', is_string($result) && strpos($result, 'started_at') !== false, $result);
 
 // URL cu port invalid
@@ -572,7 +574,7 @@ $result = PayloadValidator::validate(json_encode(makeValidPayload(['channels' =>
 check('26b. Port 70000 invalid', is_string($result) && (strpos($result, 'Port') !== false || strpos($result, 'url') !== false), $result);
 
 // Date calendaristică imposibilă
-$result = PayloadValidator::validate(json_encode(makeValidPayload(['started_at' => '2024-02-30 10:00:00'])));
+$result = PayloadValidator::validate(json_encode(makeValidPayload(['started_at' => '2024-02-30T10:00:00Z'])));
 check('26c. 2024-02-30 invalid', is_string($result) && strpos($result, 'started_at') !== false, $result);
 
 // embed_url prea lung

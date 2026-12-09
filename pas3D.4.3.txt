@@ -1,0 +1,116 @@
+Lucrează în `E:\central-catalog`.
+
+# PASUL 3D.4.3 — Corectarea finală a tranzacțiilor și validărilor
+
+Am verificat commitul 0b34861 din GitHub. Majoritatea corecțiilor sunt bune. Nu modifica funcționalitățile deja aprobate și nu face refactorizări generale.
+
+## 1. Rezolvă definitiv idempotency concurentă
+
+Fișier: `src/Security/SyncProcessor.php`
+
+Implementarea actuală folosește `PDO::beginTransaction()`, care pornește tranzacția SQLite implicită DEFERRED.
+
+Corectează fluxul astfel încât:
+
+- tranzacția să obțină blocarea necesară înainte de verificarea `(source_id, scan_id)`;
+- să utilizeze o soluție compatibilă cu SQLite 3.33 și PHP 8.0.30, de exemplu `BEGIN IMMEDIATE`;
+- să nu permită două cereri simultane să proceseze același scan;
+- după ce prima cerere finalizează, a doua să verifice existența scanării și să returneze `duplicate: true`;
+- o scanare duplicată să nu execute nicio modificare;
+- să nu trateze orice SQLITE_BUSY drept duplicat;
+- dacă blocarea nu poate fi obținută după retry/timeout, să returneze o eroare controlată, nu un rezultat fals de duplicat;
+- să păstreze rollback-ul și atomicitatea.
+
+Verifică atent compatibilitatea cu PDO SQLite: dacă folosești `exec('BEGIN IMMEDIATE')`, confirmă că starea tranzacției, commit și rollback funcționează corect.
+
+Nu folosi tranzacții deja deschise de alt cod și nu efectua commit asupra unei tranzacții care nu aparține metodei.
+
+## 2. Adaugă test de concurență real
+
+Testează folosind două conexiuni SQLite independente și, dacă este necesar, două procese PHP.
+
+Scenariu obligatoriu:
+- ambele procese trimit același `source_key` și `scan_id`;
+- ambele încearcă să proceseze aproape simultan;
+- o singură înregistrare `scan_runs` este creată;
+- canalele și streamurile nu sunt duplicate;
+- o cerere obține rezultatul normal;
+- cealaltă obține `duplicate: true`;
+- nu există HTTP 500 din cauza unei retransmiteri normale.
+
+Testează separat și cazul unei scanări diferite care trebuie să aștepte blocarea și apoi să fie procesată normal.
+
+## 3. Corectează timestampurile
+
+Fișier: `src/Security/PayloadValidator.php`
+
+- Acceptă strict formatul produs de scanner: `YYYY-MM-DDTHH:MM:SSZ`.
+- Dacă păstrezi offseturi explicite, verifică riguros limitele ISO 8601.
+- Nu accepta timestampuri fără fus orar.
+- Nu accepta separatorul spațiu.
+- Respinge offseturi precum `+14:59`.
+- Verifică ora, minutul, secunda și data calendaristică.
+- Folosește validare completă, nu doar verificarea datei.
+
+Actualizează fixture-urile și testele astfel încât timestampurile valide să folosească formatul real al scannerului.
+
+Adaugă teste pentru:
+- UTC cu Z valid;
+- offset valid, dacă este suportat;
+- lipsa fusului orar;
+- separator spațiu;
+- `99:99:99`;
+- `+14:59`;
+- dată imposibilă.
+
+## 4. Corectează validarea IPv6
+
+Fișier: `src/Security/PayloadValidator.php`
+
+- Păstrează hostname-urile DNS valide.
+- Păstrează IPv4 valid.
+- Pentru IPv6, verifică adresa efectivă prin `filter_var` cu `FILTER_VALIDATE_IP` și `FILTER_FLAG_IPV6`, după extragerea corectă a hostului din URL.
+- Nu considera suficientă verificarea caracterelor permise.
+- Păstrează validarea portului între 1 și 65535.
+- Adaugă teste pentru IPv6 valid și invalid.
+
+Nu introduce restricții arbitrare pentru domeniile IPTV.
+
+## 5. Testează limita HTTP de 2 MB
+
+Fișier: `tests/integration-http.php`
+
+Prin serverul PHP pornit cu `public/index.php`:
+
+- trimite un body care depășește limita;
+- verifică răspuns HTTP 413;
+- verifică și un body aflat exact la limită, dacă este posibil fără JSON invalid;
+- confirmă că endpointul nu persistă date pentru cererea respinsă.
+
+Folosește exclusiv baza SQLite temporară și token fictiv.
+
+## 6. Regresie
+
+Execută:
+- `tests/scanner-auth.php`
+- `tests/scanner-sync.php`
+- `tests/scanner-sync-logic.php`
+- `tests/integration-http.php`
+- `tests/migrations.php`
+- `tests/smoke.php`
+- `tests/config-dbpath.php`
+- `tests/log-dir.php`
+- `tests/test-500.php`
+- `tests/run-http-tests.ps1`
+
+Rulează PHP lint pentru toate fișierele PHP relevante.
+
+Nu modifica migrarea inițială sau schema SQLite.
+Nu modifica proiectul `tvul`.
+Nu modifica `config/secrets.php`.
+Nu afișa tokenuri.
+Nu introduce dependențe externe.
+Ignoră complet fișierele `.txt`.
+Nu face commit și nu push fără aprobarea mea.
+
+Oprește-te după această etapă și prezintă rezultatele exacte ale testelor, inclusiv testul de concurență și testul HTTP 413.

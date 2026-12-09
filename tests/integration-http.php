@@ -138,7 +138,7 @@ try {
         $payload = [
             'schema_version' => 1, 'scan_id' => 'scan-1', 'scanner_version' => '1.0',
             'source' => ['key' => 'src-int', 'name' => 'Source Integration', 'type' => 'iptv'],
-            'started_at' => '2024-01-01 00:00:00', 'finished_at' => '2024-01-01 01:00:00',
+            'started_at' => '2024-01-01T00:00:00Z', 'finished_at' => '2024-01-01T01:00:00Z',
             'channels' => [['source_channel_key' => 'ch-1', 'name' => 'Channel 1', 'streams' => [['url' => 'http://ex.com', 'status' => 'ok']]]]
         ];
         $body = json_encode($payload);
@@ -163,7 +163,7 @@ try {
         check('Auth greșită -> 401', $status3b === 401, "status=$status3b body=$body3b");
 
         // 5. Payload invalid (date calendaristică imposibilă)
-        $badPayload = array_merge($payload, ['scan_id' => 'scan-bad', 'started_at' => '2024-13-01 00:00:00']);
+        $badPayload = array_merge($payload, ['scan_id' => 'scan-bad', 'started_at' => '2024-02-30T00:00:00Z']);
         $badBody = json_encode($badPayload);
         [$status4, $body4] = httpPost("$baseUrl/api/scanner/sync", $badBody, $headers);
         check('Payload invalid -> 400', $status4 === 400, "status=$status4 body=$body4");
@@ -183,6 +183,41 @@ try {
         // 9. Body gol
         [$status8, $body8] = httpPostNoBody("$baseUrl/api/scanner/sync", $headers);
         check('Body gol -> 400', $status8 === 400, "status=$status8 body=$body8");
+
+        // 10. Body depășește limita de 2 MB -> 413
+        $maxBodySize = 2 * 1024 * 1024;
+        // Construim un body de marime exacta maxBodySize + 1 pentru a trece de limita.
+        // JSON-ul minim trebuie sa fie valid pentru a trece de autenticare, dar sa fie prea lung.
+        // Folosim un payload cu un sir foarte lung pentru a depasi 2MB.
+        $oversizedBody = json_encode([
+            'schema_version' => 1, 'scan_id' => 'scan-oversized', 'scanner_version' => '1.0',
+            'source' => ['key' => 'src-int', 'name' => 'Source Integration', 'type' => 'iptv'],
+            'started_at' => '2024-01-01T00:00:00Z', 'finished_at' => '2024-01-01T01:00:00Z',
+            'channels' => ['large_field_' . str_repeat('x', $maxBodySize)]
+        ]);
+        // Verificam ca body-ul sa fie mai lung decat limita.
+        $oversizedBody = str_pad($oversizedBody, $maxBodySize + 100, ' ');
+        [$status9, $body9] = httpPost("$baseUrl/api/scanner/sync", $oversizedBody, $headers);
+        check('Body depasita 2MB -> 413', $status9 === 413, "status=$status9 body_len=" . strlen($body9));
+
+        // 11. Body la limita exacta -> nu trebuie sa fie 413
+        // Construim un body care este exact 2MB in lungime.
+        // Pentru a fi valid, trebuie sa fie JSON. Construim un JSON valid care sa aiba exact $maxBodySize caractere.
+        $basePayload = [
+            'schema_version' => 1, 'scan_id' => 'scan-exact', 'scanner_version' => '1.0',
+            'source' => ['key' => 'src-int', 'name' => 'Source Integration', 'type' => 'iptv'],
+            'started_at' => '2024-01-01T00:00:00Z', 'finished_at' => '2024-01-01T01:00:00Z',
+            'channels' => []
+        ];
+        $jsonBase = json_encode($basePayload);
+        $diff = $maxBodySize - strlen($jsonBase);
+        // Adaugam un sir de caractere pentru a completa exact la limita.
+        $padding = str_repeat(' ', $diff);
+        $exactBody = substr($jsonBase, 0, -1) . $padding . '}';
+        [$status10, $body10] = httpPost("$baseUrl/api/scanner/sync", $exactBody, $headers);
+        // La limita exacta, JSON-ul va fi valid, dar poate fi respins pentru alte motive (ex: schema invalida).
+        // Important: nu trebuie sa fie 413.
+        check('Body la limita exacta (2MB) -> nu 413', $status10 !== 413, "status=$status10");
     }
 } catch (\Throwable $e) {
     echo "Excepție: " . $e->getMessage() . "\n";

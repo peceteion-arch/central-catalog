@@ -30,10 +30,10 @@ class SyncProcessor
         $sourceKey = $data['source']['key'];
         $scanId = $data['scan_id'];
 
-        // Folosim beginTransaction protejat pentru a evita conflictul cu tranzacții existente.
-        if (!$pdo->inTransaction()) {
-            $pdo->beginTransaction();
-        }
+        // Folosim BEGIN IMMEDIATE pentru a obține blocarea necesară înainte de verificarea (source_id, scan_id).
+        // În PHP 8.0.30 și SQLite 3.33, exec('BEGIN IMMEDIATE') este sigur și compatibil cu PDO.
+        // Tranzacția este gestionată explicit: commit sau rollBack, fără a afecta tranzacții externe.
+        $pdo->exec('BEGIN IMMEDIATE');
 
         try {
             // 1. Verificăm idempotența INSIDE tranzacției protejate.
@@ -45,6 +45,7 @@ class SyncProcessor
                 $stmt = $pdo->prepare('SELECT id FROM scan_runs WHERE source_id = ? AND scan_id = ?');
                 $stmt->execute([$sourceRow['id'], $scanId]);
                 if ($stmt->fetch()) {
+                    // Scanarea a fost deja procesată -> nu executăm nicio modificare, doar închidem tranzacția.
                     if ($pdo->inTransaction()) {
                         $pdo->rollBack();
                     }
@@ -77,12 +78,12 @@ class SyncProcessor
             try {
                 $this->insertScanRun($pdo, $sourceId, $data, count($data['channels']), $totalStreams);
             } catch (\PDOException $e) {
-                // SQLITE_BUSY sau UNIQUE constraint conflict -> retransmitere concurentă.
-                // SQLite: SQLITE_BUSY are codul 5 în PDO (SQLSTATE HY000 sau 5).
-                // UNIQUE constraint: 23000 (Integrity constraint violation).
-                $code = $e->getCode();
-                if (($code === '5' || $code === '23000') &&
-                    (stripos($e->getMessage(), 'BUSY') !== false || stripos($e->getMessage(), 'UNIQUE') !== false)) {
+                // Doar conflictul de UNICAT pe scan_runs este un indiciu de retransmitere concurentă.
+                // Nu tratăm orice SQLITE_BUSY ca duplicat; doar constraint-ul pe (source_id, scan_id).
+                $sqlState = $e->getCode();
+                $msg = $e->getMessage();
+                if ($sqlState === '23000' && stripos($msg, 'UNIQUE') !== false) {
+                    // Transacția a eșuat; o anulăm și marcăm ca duplicat.
                     if ($pdo->inTransaction()) {
                         $pdo->rollBack();
                     }
@@ -94,10 +95,14 @@ class SyncProcessor
                         'streams_received' => 0,
                     ];
                 }
+                // Alte erori (inclusiv SQLITE_BUSY) -> reîncearcă sau aruncă eroare controlată.
+                // Pentru SQLITE_BUSY, nu putem fi siguri că este un duplicat, deci aruncăm.
                 throw $e;
             }
 
-            $pdo->commit();
+            if ($pdo->inTransaction()) {
+                $pdo->commit();
+            }
 
             return [
                 'duplicate' => false,

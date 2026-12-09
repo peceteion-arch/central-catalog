@@ -161,7 +161,8 @@ class PayloadValidator
                         return "channels[$index].embed_url: $urlError";
                     }
                 }
-                // Limita embed_url este aceeași cu limita URL-urilor (2000 caractere)
+                // Limita embed_url este aceeași cu limita URL-urilor (2000 caractere).
+                // Verificăm explicit lungimea, deoarece validateUrl verifică și ea, dar doar pentru URL-uri.
                 if (strlen($channel[$field]) > 2000) {
                     return "channels[$index].$field prea lung.";
                 }
@@ -271,11 +272,11 @@ class PayloadValidator
         }
 
         // Host valid: etichete separate prin punct, fără etichete goale, fără cratimă la început/sfârșit.
-        // Acceptă IPv4 și IPv6 (între paranteze pentru IPv6 în URL-urile cu port).
-        if (preg_match('/^\[([0-9a-fA-F:]+)\](?::\d+)?$/', $host)) {
-            // IPv6 între paranteze - verificăm parantezele și conținutul minim.
+        // Acceptă IPv4, IPv6 (între paranteze) și hostname-uri DNS.
+        if (preg_match('/^\[([0-9a-fA-F:]+)\]$/', $host)) {
+            // IPv6 între paranteze - validăm cu filter_var pentru a ne asigura că este o adresă IPv6 reală.
             $inner = substr($host, 1, -1); // eliminăm [ si ]
-            if ($inner === '' || !preg_match('/^[0-9a-fA-F:]+$/', $inner)) {
+            if ($inner === '' || filter_var($inner, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) === false) {
                 return 'Host IPv6 invalid.';
             }
         } elseif (preg_match('/^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$/', $host)) {
@@ -318,9 +319,9 @@ class PayloadValidator
     }
 
     /**
-     * Verifică dacă timestampul este valid (ISO 8601 strict).
-     * Acceptă formatul scannerului: UTC cu Z, sau cu offset explicit.
-     * Respinge ore/minute/secunde imposibile și date calendaristice imposibile.
+     * Verifică dacă timestampul este valid (ISO 8601 strict, formatul scannerului).
+     * Acceptă doar: YYYY-MM-DDTHH:MM:SSZ (UTC) sau YYYY-MM-DDTHH:MM:SS+HH:MM / YYYY-MM-DDTHH:MM:SS-HH:MM.
+     * Respinge: separator spațiu, lipsa fusului orar, ore/minute/secunde invalide, date calendaristice imposibile, offseturi invalide.
      */
     private static function isValidTimestamp($value): bool
     {
@@ -328,9 +329,9 @@ class PayloadValidator
             return false;
         }
 
-        // Regex pentru ISO 8601: YYYY-MM-DDThh:mm:ssTZ sau YYYY-MM-DD hh:mm:ss
-        // Acceptăm Z (UTC), +hh:mm, -hh:mm sau fără fus orar.
-        if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})(Z|([\+\-])(\d{2}):(\d{2}))?$/', $value, $m)) {
+        // Regex strict pentru ISO 8601 cu separator T și fus orar obligatoriu.
+        // Fus orar: Z, +HH:MM sau -HH:MM.
+        if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(Z|([\+\-])(\d{2}):(\d{2}))$/u', $value, $m)) {
             return false;
         }
 
@@ -351,11 +352,13 @@ class PayloadValidator
             return false;
         }
 
-        // Validăm offset-ul dacă există
+        // Validăm offset-ul dacă există (Z înseamnă UTC, fără offset numeric).
         if (isset($m[9]) && $m[9] !== '') {
             $offsetHours = (int)$m[9];
             $offsetMinutes = (int)$m[10];
-            if ($offsetHours > 14 || $offsetMinutes > 59) {
+            // Limite ISO 8601: orele de offset sunt între -14:00 și +14:00, minutele 0-59.
+            // Un offset de +14:00 este permis, dar nu +14:59 (minutele trebuie să fie mai mici decât 59 la limita superioară a orei).
+            if ($offsetHours > 14 || $offsetMinutes > 59 || ($offsetHours === 14 && $offsetMinutes > 0)) {
                 return false;
             }
         }
