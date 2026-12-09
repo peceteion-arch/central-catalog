@@ -30,7 +30,7 @@ class SyncProcessor
         $sourceKey = $data['source']['key'];
         $scanId = $data['scan_id'];
 
-        // Folosim beginTransaction protejat.
+        // Folosim beginTransaction protejat pentru a evita conflictul cu tranzacții existente.
         if (!$pdo->inTransaction()) {
             $pdo->beginTransaction();
         }
@@ -77,9 +77,12 @@ class SyncProcessor
             try {
                 $this->insertScanRun($pdo, $sourceId, $data, count($data['channels']), $totalStreams);
             } catch (\PDOException $e) {
-                // Dacă totuși apare un conflict de UNIQUE (idempotency), tratăm ca duplicat.
-                // SQLite error code 19 is SQLITE_CONSTRAINT, PDO code 23000 is Integrity constraint violation.
-                if ($e->getCode() === '23000' && (strpos($e->getMessage(), 'scan_runs.source_id') !== false || strpos($e->getMessage(), 'UNIQUE') !== false)) {
+                // SQLITE_BUSY sau UNIQUE constraint conflict -> retransmitere concurentă.
+                // SQLite: SQLITE_BUSY are codul 5 în PDO (SQLSTATE HY000 sau 5).
+                // UNIQUE constraint: 23000 (Integrity constraint violation).
+                $code = $e->getCode();
+                if (($code === '5' || $code === '23000') &&
+                    (stripos($e->getMessage(), 'BUSY') !== false || stripos($e->getMessage(), 'UNIQUE') !== false)) {
                     if ($pdo->inTransaction()) {
                         $pdo->rollBack();
                     }

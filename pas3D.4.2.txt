@@ -1,0 +1,110 @@
+Lucrează în `E:\central-catalog`.
+
+# PASUL 3D.4.2 — Închiderea problemelor rămase după code review
+
+Am verificat commitul 96359d2 din GitHub. Corecțiile pentru deduplicarea între surse, scanările cu zero canale și citirea limitată a body-ului sunt bune. Nu le modifica inutil.
+
+Corectează exclusiv problemele rămase:
+
+## 1. Idempotency și concurență SQLite
+
+Fișier: `src/Security/SyncProcessor.php`
+
+- Protejează verificarea `(source_id, scan_id)` și procesarea printr-o strategie tranzacțională sigură pentru SQLite.
+- Ia în calcul tranzacțiile `BEGIN IMMEDIATE` sau o soluție echivalentă, compatibilă cu PHP 8.0.30 și SQLite 3.33.
+- O retransmitere simultană a aceluiași scan trebuie să primească HTTP 200 și `duplicate: true`.
+- Nu permite erori SQLITE_BUSY să transforme retransmiterile concurente în HTTP 500.
+- Păstrează atomicitatea și rollback-ul.
+- Nu introduce Redis sau alte servicii.
+
+Adaugă un test de concurență real sau o verificare reproductibilă a conflictului, nu doar două apeluri secvențiale.
+
+## 2. Timestampuri strict valide
+
+Fișier: `src/Security/PayloadValidator.php`
+
+- Validează strict timestampurile ISO 8601.
+- Acceptă formatul efectiv produs de scanner: UTC cu `Z`.
+- Dacă păstrezi suport pentru offseturi explicite, verifică și validitatea acestora.
+- Respinge ore, minute și secunde imposibile.
+- Respinge date calendaristice imposibile.
+- Nu utiliza doar validarea datei prin `DateTime::createFromFormat('Y-m-d', ...)`.
+- Verifică erorile și avertismentele parserului pentru formatul complet.
+
+Testează explicit valori invalide precum `99:99:99`, offseturi invalide și date calendaristice imposibile.
+
+## 3. Validare URL și hostname
+
+Fișier: `src/Security/PayloadValidator.php`
+
+- Corectează validarea hostname-urilor.
+- Respinge etichete goale, puncte consecutive și etichete care încep sau se termină cu cratimă.
+- Păstrează suportul pentru hostname-uri valide, IPv4 și IPv6.
+- Verifică porturile între 1 și 65535.
+- Nu respinge URL-uri HTTP/HTTPS valide utilizate de sursele scannerului.
+- Nu introduce restricții arbitrare asupra domeniilor.
+
+## 4. Limita embed_url
+
+- Aliniază limita `embed_url` cu limita URL-urilor, de 2000 de caractere.
+- Păstrează validarea HTTP/HTTPS.
+- Adaugă teste pentru limita acceptată și depășirea ei.
+
+## 5. Repară integrarea HTTP reală
+
+Fișier: `tests/integration-http.php`
+
+- Pornește serverul PHP folosind explicit `public/index.php` ca router script.
+- Folosește o bază SQLite temporară și un token fictiv.
+- Confirmă că cererile ajung efectiv în `public/index.php` și Router.
+- Testează POST valid, token absent, token greșit, payload invalid, retransmitere, health, 404 și 405.
+- Verifică răspunsurile HTTP reale, nu apeluri directe ale handlerului.
+- Păstrează izolarea bazei temporare.
+- Nu modifica și nu accesa secretele reale.
+
+## 6. Restaurează acoperirea testelor
+
+Nu elimina testele existente pentru a simplifica suita.
+
+Păstrează verificările deja implementate în `tests/scanner-sync.php` și `tests/scanner-sync-logic.php` și completează-le cu testele necesare.
+
+Verifică inclusiv:
+- autentificare absentă și greșită;
+- body gol și body supradimensionat;
+- schema invalidă și câmpuri obligatorii;
+- status stream invalid;
+- actualizarea surselor, canalelor și streamurilor;
+- mai multe streamuri per canal;
+- canale dispărute și revenite;
+- izolare între surse;
+- scan_id identic pentru surse diferite;
+- rollback;
+- idempotency concurentă.
+
+Elimină orice test care raportează PASS fără să execute o verificare reală.
+
+## 7. Regresie
+
+Execută toate testele existente și noi:
+- `tests/scanner-auth.php`
+- `tests/scanner-sync.php`
+- `tests/scanner-sync-logic.php`
+- `tests/integration-http.php`
+- `tests/migrations.php`
+- `tests/smoke.php`
+- `tests/config-dbpath.php`
+- `tests/log-dir.php`
+- `tests/test-500.php`
+- `tests/run-http-tests.ps1`
+
+Rulează PHP lint pentru toate fișierele PHP relevante.
+
+Nu modifica migrarea inițială sau schema SQLite.
+Nu modifica proiectul `tvul`.
+Nu modifica `config/secrets.php`.
+Nu afișa tokenuri.
+Nu introduce dependențe externe.
+Ignoră complet fișierele `.txt`.
+Nu face commit și nu push fără aprobarea mea.
+
+Oprește-te după această etapă și prezintă raportul exact al testelor, inclusiv orice eșec.

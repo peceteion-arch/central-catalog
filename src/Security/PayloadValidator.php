@@ -161,7 +161,8 @@ class PayloadValidator
                         return "channels[$index].embed_url: $urlError";
                     }
                 }
-                if (strlen($channel[$field]) > self::MAX_TEXT_LENGTH) {
+                // Limita embed_url este aceeași cu limita URL-urilor (2000 caractere)
+                if (strlen($channel[$field]) > 2000) {
                     return "channels[$index].$field prea lung.";
                 }
             }
@@ -269,9 +270,40 @@ class PayloadValidator
             return 'Host invalid.';
         }
 
-        // Host trebuie să fie un nume valid.
-        if (!preg_match('/^[a-zA-Z0-9]([a-zA-Z0-9\-\.]*[a-zA-Z0-9])?$/', $host)) {
-            return 'Host invalid.';
+        // Host valid: etichete separate prin punct, fără etichete goale, fără cratimă la început/sfârșit.
+        // Acceptă IPv4 și IPv6 (între paranteze pentru IPv6 în URL-urile cu port).
+        if (preg_match('/^\[([0-9a-fA-F:]+)\](?::\d+)?$/', $host)) {
+            // IPv6 între paranteze - verificăm parantezele și conținutul minim.
+            $inner = substr($host, 1, -1); // eliminăm [ si ]
+            if ($inner === '' || !preg_match('/^[0-9a-fA-F:]+$/', $inner)) {
+                return 'Host IPv6 invalid.';
+            }
+        } elseif (preg_match('/^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$/', $host)) {
+            // IPv4: verificăm octeții
+            $octets = explode('.', $host);
+            foreach ($octets as $octet) {
+                if ((int)$octet < 0 || (int)$octet > 255) {
+                    return 'Host IPv4 invalid.';
+                }
+                // Verificăm dacă octetul este număr valid (fără zero padding în mod strict, dar acceptăm pentru compatibilitate)
+                if ($octet !== (string)(int)$octet) {
+                    return 'Host IPv4 invalid.';
+                }
+            }
+        } else {
+            // Host DNS: verificăm etichetele
+            $labels = explode('.', $host);
+            foreach ($labels as $label) {
+                if ($label === '' || strlen($label) > 63) {
+                    return 'Host invalid (etichetă goală sau prea lungă).';
+                }
+                if ($label[0] === '-' || $label[strlen($label) - 1] === '-') {
+                    return 'Host invalid (etichetă începe/termină cu cratimă).';
+                }
+                if (!preg_match('/^[a-zA-Z0-9-]+$/', $label)) {
+                    return 'Host invalid (caractere nepermise).';
+                }
+            }
         }
 
         // Port trebuie să fie valid (1-65535).
@@ -286,7 +318,9 @@ class PayloadValidator
     }
 
     /**
-     * Verifică dacă timestampul este valid (ISO 8601).
+     * Verifică dacă timestampul este valid (ISO 8601 strict).
+     * Acceptă formatul scannerului: UTC cu Z, sau cu offset explicit.
+     * Respinge ore/minute/secunde imposibile și date calendaristice imposibile.
      */
     private static function isValidTimestamp($value): bool
     {
@@ -294,17 +328,36 @@ class PayloadValidator
             return false;
         }
 
-        // Regex strict pentru ISO 8601 (YYYY-MM-DDThh:mm:ssZ sau YYYY-MM-DD hh:mm:ss)
-        // Acceptăm și fus orar opțional.
-        if (!preg_match('/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(Z|[\+\-]\d{2}:\d{2})?$/', $value)) {
+        // Regex pentru ISO 8601: YYYY-MM-DDThh:mm:ssTZ sau YYYY-MM-DD hh:mm:ss
+        // Acceptăm Z (UTC), +hh:mm, -hh:mm sau fără fus orar.
+        if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})(Z|([\+\-])(\d{2}):(\d{2}))?$/', $value, $m)) {
             return false;
         }
 
-        // Verificăm validitatea datei calendaristice (ex. nu 2024-02-30)
-        $date = substr($value, 0, 10);
-        $d = \DateTime::createFromFormat('Y-m-d', $date);
-        if (!$d || $d->format('Y-m-d') !== $date) {
+        $year = (int)$m[1];
+        $month = (int)$m[2];
+        $day = (int)$m[3];
+        $hour = (int)$m[4];
+        $minute = (int)$m[5];
+        $second = (int)$m[6];
+
+        // Validăm ore, minute, secunde
+        if ($hour > 23 || $minute > 59 || $second > 59) {
             return false;
+        }
+
+        // Validăm data calendaristică folosind checkdate
+        if (!checkdate($month, $day, $year)) {
+            return false;
+        }
+
+        // Validăm offset-ul dacă există
+        if (isset($m[9]) && $m[9] !== '') {
+            $offsetHours = (int)$m[9];
+            $offsetMinutes = (int)$m[10];
+            if ($offsetHours > 14 || $offsetMinutes > 59) {
+                return false;
+            }
         }
 
         return true;

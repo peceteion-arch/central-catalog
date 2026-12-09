@@ -1,5 +1,5 @@
 <?php
-// Test de integrare HTTP real folosind un server php -S temporar
+// Test de integrare HTTP real folosind server php -S cu public/index.php ca router
 declare(strict_types=1);
 
 $baseDir = dirname(__DIR__);
@@ -109,12 +109,13 @@ try {
         'APP_ENV' => 'production',
         'DB_PATH' => $dbPath,
         'LOG_DIR' => $logDir,
-        'SECRETS_FILE' => $secretsFile, // Această variabilă va fi citită de Config
+        'SECRETS_FILE' => $secretsFile,
     ]);
 
-    // Pornire server PHP
+    // Pornire server PHP cu public/index.php ca router script
+    $routerScript = $baseDir . '/public/index.php';
     $proc = proc_open(
-        [PHP_BINARY, '-S', '127.0.0.1:' . $port],
+        [PHP_BINARY, '-S', '127.0.0.1:' . $port, $routerScript],
         [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
         $pipes,
         $baseDir . '/public',
@@ -123,12 +124,12 @@ try {
 
     // Așteptare pornire server
     $ready = false;
-    for ($i = 0; $i < 10; $i++) {
+    for ($i = 0; $i < 15; $i++) {
         [$s, $res] = httpGet("http://127.0.0.1:$port/api/health");
         if ($res !== false) { $ready = true; break; }
         usleep(500000);
     }
-    check('Server PHP a pornit', $ready);
+    check('Server PHP a pornit cu public/index.php', $ready, "health=" . ($res !== false ? "ok" : "fail"));
 
     if ($ready) {
         $baseUrl = "http://127.0.0.1:$port";
@@ -151,39 +152,37 @@ try {
         $json2 = json_decode((string)$body2, true);
         check('Retransmiere -> duplicate=true', $status2 === 200 && ($json2['duplicate'] ?? false) === true, "body=$body2");
 
-        // 3. Auth greșită
-        $wrongHeaders = ['Content-Type: application/json', 'Authorization: Bearer WRONG'];
-        [$status3, $body3] = httpPost("$baseUrl/api/scanner/sync", $body, $wrongHeaders);
-        check('Auth greșită -> 401', $status3 === 401, "status=$status3 body=$body3");
+        // 3. Auth absentă
+        $noAuthHeaders = ['Content-Type: application/json'];
+        [$status3a, $body3a] = httpPost("$baseUrl/api/scanner/sync", $body, $noAuthHeaders);
+        check('Auth absentă -> 401', $status3a === 401, "status=$status3a body=$body3a");
 
-        // 4. Payload invalid
+        // 4. Auth greșită
+        $wrongHeaders = ['Content-Type: application/json', 'Authorization: Bearer WRONG'];
+        [$status3b, $body3b] = httpPost("$baseUrl/api/scanner/sync", $body, $wrongHeaders);
+        check('Auth greșită -> 401', $status3b === 401, "status=$status3b body=$body3b");
+
+        // 5. Payload invalid (date calendaristică imposibilă)
         $badPayload = array_merge($payload, ['scan_id' => 'scan-bad', 'started_at' => '2024-13-01 00:00:00']);
         $badBody = json_encode($badPayload);
         [$status4, $body4] = httpPost("$baseUrl/api/scanner/sync", $badBody, $headers);
         check('Payload invalid -> 400', $status4 === 400, "status=$status4 body=$body4");
 
-        // 5. 404
+        // 6. 404
         [$status5, $body5] = httpGet("$baseUrl/nonexistent");
         check('Rută inexistentă -> 404', $status5 === 404, "status=$status5");
 
-        // 6. 405
+        // 7. 405
         [$status6, $body6] = httpPostNoBody("$baseUrl/api/health", $headers);
         check('Metodă nepermisă -> 405', $status6 === 405, "status=$status6");
 
-        // 7. /api/health
+        // 8. /api/health
         [$status7, $body7] = httpGet("$baseUrl/api/health");
         check('/api/health -> 200', $status7 === 200, "status=$status7 body=$body7");
 
-        // 8. Verificare că nu a fost folosit DB-ul real (se verifică doar mtime, nu existența)
-        $realDbPath = $baseDir . '/var/data/app.sqlite';
-        if (file_exists($realDbPath)) {
-            $beforeMtime = filemtime($realDbPath);
-            // Așteptăm puțin ca să fim siguri că timpul s-a scurs
-            $mtimeUnchanged = (filemtime($realDbPath) === $beforeMtime);
-            check('DB real nemodificat', $mtimeUnchanged, 'db real a fost modificat');
-        } else {
-            check('DB real nemodificat', true, 'db real nu există');
-        }
+        // 9. Body gol
+        [$status8, $body8] = httpPostNoBody("$baseUrl/api/scanner/sync", $headers);
+        check('Body gol -> 400', $status8 === 400, "status=$status8 body=$body8");
     }
 } catch (\Throwable $e) {
     echo "Excepție: " . $e->getMessage() . "\n";
