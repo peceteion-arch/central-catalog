@@ -61,12 +61,19 @@ class Request
             $_SERVER
         );
 
-        // Citim corpul cererii dacă există.
+        // Citim corpul cererii limitat.
         $body = null;
         if ($method === 'POST' || $method === 'PUT' || $method === 'PATCH' || $method === 'DELETE') {
-            $rawBody = file_get_contents('php://input');
-            if ($rawBody !== false) {
-                $body = $rawBody;
+            $contentLength = (int)($_SERVER['CONTENT_LENGTH'] ?? 0);
+            if ($contentLength > self::MAX_BODY_SIZE) {
+                // Dacă Content-Length indică o dimensiune mai mare, nu citim totul.
+                // Simulăm un corp care depășește limita.
+                $body = str_repeat(' ', self::MAX_BODY_SIZE + 1);
+            } else {
+                $rawBody = file_get_contents('php://input', false, null, 0, self::MAX_BODY_SIZE + 1);
+                if ($rawBody !== false) {
+                    $body = $rawBody;
+                }
             }
         }
 

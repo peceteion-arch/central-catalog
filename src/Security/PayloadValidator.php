@@ -82,7 +82,10 @@ class PayloadValidator
         if (!self::isValidTimestamp($data['started_at'])) {
             return "started_at invalid.";
         }
-        if (array_key_exists('finished_at', $data) && $data['finished_at'] !== null && !self::isValidTimestamp($data['finished_at'])) {
+        if (!array_key_exists('finished_at', $data) || $data['finished_at'] === null) {
+            return "Câmpul obligatoriu 'finished_at' lipsește.";
+        }
+        if (!self::isValidTimestamp($data['finished_at'])) {
             return "finished_at invalid.";
         }
 
@@ -95,8 +98,16 @@ class PayloadValidator
             return "Prea multe canale (max " . self::MAX_CHANNELS . ").";
         }
 
+        // Verificăm duplicatele source_channel_key în cadrul aceleiași surse și al aceleiași payload.
+        $seenKeys = [];
         $streamCount = 0;
         foreach ($channels as $index => $channel) {
+            $key = $channel['source_channel_key'] ?? '';
+            if ($key !== '' && isset($seenKeys[$key])) {
+                return "channels[$index].source_channel_key duplicat în acest payload.";
+            }
+            $seenKeys[$key] = true;
+
             $result = self::validateChannel($channel, $index);
             if (is_string($result)) {
                 return $result;
@@ -244,16 +255,16 @@ class PayloadValidator
         }
 
         $parts = parse_url($url);
-        if ($parts === false) {
+        if ($parts === false || !isset($parts['scheme']) || !isset($parts['host'])) {
             return 'URL invalid.';
         }
 
-        $scheme = strtolower($parts['scheme'] ?? '');
+        $scheme = strtolower($parts['scheme']);
         if (!in_array($scheme, ['http', 'https'], true)) {
             return 'Protocol invalid (doar http/https).';
         }
 
-        $host = $parts['host'] ?? '';
+        $host = $parts['host'];
         if ($host === '' || strlen($host) > 253) {
             return 'Host invalid.';
         }
@@ -263,11 +274,19 @@ class PayloadValidator
             return 'Host invalid.';
         }
 
+        // Port trebuie să fie valid (1-65535).
+        if (isset($parts['port'])) {
+            $port = (int)$parts['port'];
+            if ($port < 1 || $port > 65535) {
+                return 'Port invalid.';
+            }
+        }
+
         return null;
     }
 
     /**
-     * Verifică dacă timestampul este valid (ISO 8601 sau Unix timestamp).
+     * Verifică dacă timestampul este valid (ISO 8601).
      */
     private static function isValidTimestamp($value): bool
     {
@@ -275,12 +294,16 @@ class PayloadValidator
             return false;
         }
 
-        // Acceptă ISO 8601 (ex: 2024-01-15T10:30:00Z) sau formatul SQLite (2024-01-15 10:30:00).
-        $normalized = str_replace('T', ' ', $value);
-        $normalized = preg_replace('/[Zz]$/', '', $normalized);
+        // Regex strict pentru ISO 8601 (YYYY-MM-DDThh:mm:ssZ sau YYYY-MM-DD hh:mm:ss)
+        // Acceptăm și fus orar opțional.
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(Z|[\+\-]\d{2}:\d{2})?$/', $value)) {
+            return false;
+        }
 
-        $ts = strtotime($normalized);
-        if ($ts === false) {
+        // Verificăm validitatea datei calendaristice (ex. nu 2024-02-30)
+        $date = substr($value, 0, 10);
+        $d = \DateTime::createFromFormat('Y-m-d', $date);
+        if (!$d || $d->format('Y-m-d') !== $date) {
             return false;
         }
 

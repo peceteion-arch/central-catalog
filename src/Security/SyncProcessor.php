@@ -27,38 +27,41 @@ class SyncProcessor
     public function process(array $data): array
     {
         $pdo = $this->connection->getPdo();
-
-        // Verificăm idempotența: același (source_key, scan_id) deja procesat?
         $sourceKey = $data['source']['key'];
         $scanId = $data['scan_id'];
 
-        $stmt = $pdo->prepare('SELECT id FROM sources WHERE source_key = ?');
-        $stmt->execute([$sourceKey]);
-        $sourceRow = $stmt->fetch();
-
-        if ($sourceRow) {
-            $stmt = $pdo->prepare('SELECT id FROM scan_runs WHERE source_id = ? AND scan_id = ?');
-            $stmt->execute([$sourceRow['id'], $scanId]);
-            if ($stmt->fetch()) {
-                // Scanarea a fost deja procesată.
-                return [
-                    'duplicate' => true,
-                    'source' => $sourceKey,
-                    'scan_id' => $scanId,
-                    'channels_received' => 0,
-                    'streams_received' => 0,
-                ];
-            }
+        // Folosim beginTransaction protejat.
+        if (!$pdo->inTransaction()) {
+            $pdo->beginTransaction();
         }
 
-        // Procesare nouă — tranzacție atomică.
-        $pdo->beginTransaction();
-
         try {
-            // 1. Upsert sursă.
+            // 1. Verificăm idempotența INSIDE tranzacției protejate.
+            $stmt = $pdo->prepare('SELECT id FROM sources WHERE source_key = ?');
+            $stmt->execute([$sourceKey]);
+            $sourceRow = $stmt->fetch();
+
+            if ($sourceRow) {
+                $stmt = $pdo->prepare('SELECT id FROM scan_runs WHERE source_id = ? AND scan_id = ?');
+                $stmt->execute([$sourceRow['id'], $scanId]);
+                if ($stmt->fetch()) {
+                    if ($pdo->inTransaction()) {
+                        $pdo->rollBack();
+                    }
+                    return [
+                        'duplicate' => true,
+                        'source' => $sourceKey,
+                        'scan_id' => $scanId,
+                        'channels_received' => 0,
+                        'streams_received' => 0,
+                    ];
+                }
+            }
+
+            // 2. Upsert sursă.
             $sourceId = $this->upsertSource($pdo, $data['source']);
 
-            // 2. Procesăm canalele.
+            // 3. Procesăm canalele.
             $totalStreams = 0;
             $channelKeys = [];
             foreach ($data['channels'] as $channel) {
@@ -67,11 +70,29 @@ class SyncProcessor
                 $channelKeys[] = $channel['source_channel_key'];
             }
 
-            // 3. Marcăm canalele lipsă pentru această sursă.
+            // 4. Marcăm canalele lipsă pentru această sursă.
             $this->markMissingChannels($pdo, $sourceId, $channelKeys);
 
-            // 4. Înregistram scan_run.
-            $this->insertScanRun($pdo, $sourceId, $data, count($data['channels']), $totalStreams);
+            // 5. Înregistram scan_run.
+            try {
+                $this->insertScanRun($pdo, $sourceId, $data, count($data['channels']), $totalStreams);
+            } catch (\PDOException $e) {
+                // Dacă totuși apare un conflict de UNIQUE (idempotency), tratăm ca duplicat.
+                // SQLite error code 19 is SQLITE_CONSTRAINT, PDO code 23000 is Integrity constraint violation.
+                if ($e->getCode() === '23000' && (strpos($e->getMessage(), 'scan_runs.source_id') !== false || strpos($e->getMessage(), 'UNIQUE') !== false)) {
+                    if ($pdo->inTransaction()) {
+                        $pdo->rollBack();
+                    }
+                    return [
+                        'duplicate' => true,
+                        'source' => $sourceKey,
+                        'scan_id' => $scanId,
+                        'channels_received' => 0,
+                        'streams_received' => 0,
+                    ];
+                }
+                throw $e;
+            }
 
             $pdo->commit();
 
@@ -83,7 +104,9 @@ class SyncProcessor
                 'streams_received' => $totalStreams,
             ];
         } catch (\Throwable $e) {
-            $pdo->rollBack();
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
             throw $e;
         }
     }
@@ -139,7 +162,7 @@ class SyncProcessor
             $stmt->execute([$embedUrl, $now, $assoc['id']]);
         } else {
             // Asocierea nu există: creăm canalul central și asocierea.
-            $channelId = $this->upsertCentralChannel($pdo, $channel);
+            $channelId = $this->createCentralChannel($pdo, $channel);
 
             $stmt = $pdo->prepare(
                 'INSERT INTO source_channels (source_id, channel_id, source_channel_key, embed_url, last_seen_at, missing_since) VALUES (?, ?, ?, ?, ?, NULL)'
@@ -157,32 +180,14 @@ class SyncProcessor
     }
 
     /**
-     * Creează sau actualizează canalul central.
+     * Creează un canal central nou.
      */
-    private function upsertCentralChannel(\PDO $pdo, array $channel): int
+    private function createCentralChannel(\PDO $pdo, array $channel): int
     {
         $name = $channel['name'];
         $tvgId = $channel['tvg_id'] ?? null;
         $tvgName = $channel['tvg_name'] ?? null;
         $groupName = $channel['group'] ?? null;
-
-        // Caută canalul central prin tvg_id (dacă există) sau nume.
-        if ($tvgId !== null && $tvgId !== '') {
-            $stmt = $pdo->prepare('SELECT id FROM channels WHERE tvg_id = ?');
-            $stmt->execute([$tvgId]);
-        } else {
-            $stmt = $pdo->prepare('SELECT id FROM channels WHERE name = ?');
-            $stmt->execute([$name]);
-        }
-
-        $row = $stmt->fetch();
-
-        if ($row) {
-            $channelId = (int)$row['id'];
-            $stmt = $pdo->prepare('UPDATE channels SET name = ?, tvg_id = ?, tvg_name = ?, group_name = ?, updated_at = datetime(\'now\', \'utc\') WHERE id = ?');
-            $stmt->execute([$name, $tvgId, $tvgName, $groupName, $channelId]);
-            return $channelId;
-        }
 
         $stmt = $pdo->prepare('INSERT INTO channels (name, tvg_id, tvg_name, group_name) VALUES (?, ?, ?, ?)');
         $stmt->execute([$name, $tvgId, $tvgName, $groupName]);
@@ -255,6 +260,12 @@ class SyncProcessor
     private function markMissingChannels(\PDO $pdo, int $sourceId, array $currentKeys): void
     {
         if (empty($currentKeys)) {
+            // Dacă payloadul are zero canale, marcăm toate asocierile acestei surse ca lipsă.
+            $stmt = $pdo->prepare(
+                "UPDATE source_channels SET missing_since = datetime('now', 'utc')
+                 WHERE source_id = ? AND missing_since IS NULL"
+            );
+            $stmt->execute([$sourceId]);
             return;
         }
 

@@ -54,7 +54,11 @@ if ($logDir === false || trim($logDir) === '') {
 }
 
 // Secretul pentru autentificarea scannerului.
-$scannerToken = Config::loadScannerToken($baseDir . '/config/secrets.php');
+$secretsPath = getenv('SECRETS_FILE');
+if ($secretsPath === false || !is_file($secretsPath)) {
+    $secretsPath = $baseDir . '/config/secrets.php';
+}
+$scannerToken = Config::loadScannerToken($secretsPath);
 
 return [
     'env'            => $appEnv,
