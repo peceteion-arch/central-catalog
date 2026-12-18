@@ -20,6 +20,7 @@ class Connection
     {
         $this->pdo = $this->createPdo($databasePath);
         $this->pdo->exec('PRAGMA foreign_keys = ON;');
+        $this->pdo->exec('PRAGMA busy_timeout = 10000;'); // 10 secunde pentru shared hosting
     }
 
     public function getPdo(): PDO

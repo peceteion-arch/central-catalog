@@ -27,6 +27,9 @@ spl_autoload_register(function (string $class) use ($baseDir): void {
     }
 });
 
+use CentralCatalog\Catalog\ResolveHandler;
+use CentralCatalog\Catalog\StreamResolver;
+use CentralCatalog\Catalog\WantedHandler;
 use CentralCatalog\Support\Config;
 use CentralCatalog\Support\Logger;
 use CentralCatalog\Database\Connection;
@@ -103,6 +106,32 @@ $router->register('POST', '/api/scanner/sync', function (Request $req) use ($dbA
 
     return $handler->handle($req);
 });
+
+// Rută GET /api/scanner/wanted — canalele cerute care trebuie reîmprospătate de scanner.
+$router->register('GET', '/api/scanner/wanted', function (Request $req) use ($dbAvailable, $config): Response {
+    if (!$dbAvailable) {
+        return Response::serviceUnavailable('Baza de date nu este disponibilă.');
+    }
+
+    $connection = new Connection($config->get('db_path'));
+    $authenticator = new ScannerAuthenticator($config->get('scanner_token'));
+
+    return (new WantedHandler($authenticator, $connection))->handle($req);
+});
+
+// Link stabil per canal: /iptv/<public_id>.m3u8 -> 302 spre streamul curent.
+// HEAD este acceptat deoarece unele playere îl trimit înaintea GET-ului.
+$resolveRoute = function (Request $req, array $matches) use ($dbAvailable, $config): Response {
+    if (!$dbAvailable) {
+        return Response::serviceUnavailable('Baza de date nu este disponibilă.');
+    }
+
+    $handler = new ResolveHandler(new StreamResolver(new Connection($config->get('db_path'))));
+
+    return $handler->handle($req, $matches);
+};
+$router->registerPattern('GET', '#^/iptv/([a-f0-9]{16})\.m3u8$#', $resolveRoute);
+$router->registerPattern('HEAD', '#^/iptv/([a-f0-9]{16})\.m3u8$#', $resolveRoute);
 
 // --- 5. Dispatch ---
 $request = Request::fromGlobals();

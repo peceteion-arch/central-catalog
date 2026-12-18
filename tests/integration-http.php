@@ -95,6 +95,7 @@ try {
     $pdo->exec("CREATE TABLE IF NOT EXISTS source_channels (id INTEGER PRIMARY KEY AUTOINCREMENT, source_id INTEGER, channel_id INTEGER, source_channel_key TEXT, embed_url TEXT, last_seen_at TEXT, missing_since TEXT, created_at TEXT, updated_at TEXT, UNIQUE(source_id, source_channel_key));");
     $pdo->exec("CREATE TABLE IF NOT EXISTS source_streams (id INTEGER PRIMARY KEY AUTOINCREMENT, source_channel_id INTEGER, url TEXT, referer TEXT, status TEXT, detail TEXT, found_at TEXT, last_check TEXT, last_ok TEXT, created_at TEXT, updated_at TEXT);");
     $pdo->exec("CREATE TABLE IF NOT EXISTS scan_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, source_id INTEGER, scan_id TEXT, schema_version INTEGER, scanner_version TEXT, started_at TEXT, finished_at TEXT, received_at TEXT, channel_count INTEGER, stream_count INTEGER, created_at TEXT, UNIQUE(source_id, scan_id));");
+    $pdo->exec(file_get_contents(dirname(__DIR__) . '/database/migrations/002-resolver-columns.sql'));
     $pdo = null;
 
     $token = 'integration-test-token';
@@ -186,23 +187,25 @@ try {
 
         // 10. Body depășește limita de 2 MB -> 413
         $maxBodySize = 2 * 1024 * 1024;
-        // Construim un body de marime exacta maxBodySize + 1 pentru a trece de limita.
-        // JSON-ul minim trebuie sa fie valid pentru a trece de autenticare, dar sa fie prea lung.
-        // Folosim un payload cu un sir foarte lung pentru a depasi 2MB.
-        $oversizedBody = json_encode([
+        // Construim un body care depășește limita de 2 MB.
+        // Verificăm că scan_id-ul nu a fost persistat.
+        $oversizedPayload = [
             'schema_version' => 1, 'scan_id' => 'scan-oversized', 'scanner_version' => '1.0',
             'source' => ['key' => 'src-int', 'name' => 'Source Integration', 'type' => 'iptv'],
             'started_at' => '2024-01-01T00:00:00Z', 'finished_at' => '2024-01-01T01:00:00Z',
             'channels' => ['large_field_' . str_repeat('x', $maxBodySize)]
-        ]);
-        // Verificam ca body-ul sa fie mai lung decat limita.
-        $oversizedBody = str_pad($oversizedBody, $maxBodySize + 100, ' ');
+        ];
+        $oversizedBody = str_pad(json_encode($oversizedPayload), $maxBodySize + 100, ' ');
         [$status9, $body9] = httpPost("$baseUrl/api/scanner/sync", $oversizedBody, $headers);
-        check('Body depasita 2MB -> 413', $status9 === 413, "status=$status9 body_len=" . strlen($body9));
+        check('Body depasita 2MB -> 413', $status9 === 413, "status=$status9");
+        // Verificăm că scan_id-ul nu a fost persistat.
+        $scanOversizedCount = (int)(new PDO('sqlite:' . $dbPath))->query(
+            "SELECT COUNT(*) FROM scan_runs WHERE scan_id = 'scan-oversized'"
+        )->fetchColumn();
+        check('scan_id respins nu a fost persistat', $scanOversizedCount === 0, "count=$scanOversizedCount");
 
-        // 11. Body la limita exacta -> nu trebuie sa fie 413
-        // Construim un body care este exact 2MB in lungime.
-        // Pentru a fi valid, trebuie sa fie JSON. Construim un JSON valid care sa aiba exact $maxBodySize caractere.
+        // 11. Body valid de exact 2 MB -> 200, duplicate=false, scan_run persistat
+        // Construim un payload valid care are exact maxBodySize octeti.
         $basePayload = [
             'schema_version' => 1, 'scan_id' => 'scan-exact', 'scanner_version' => '1.0',
             'source' => ['key' => 'src-int', 'name' => 'Source Integration', 'type' => 'iptv'],
@@ -211,13 +214,27 @@ try {
         ];
         $jsonBase = json_encode($basePayload);
         $diff = $maxBodySize - strlen($jsonBase);
-        // Adaugam un sir de caractere pentru a completa exact la limita.
-        $padding = str_repeat(' ', $diff);
-        $exactBody = substr($jsonBase, 0, -1) . $padding . '}';
+        // Adăugăm padding în JSON pentru a ajunge exact la limita de 2 MB.
+        // Adăugăm un câmp 'meta' cu padding ca JSON-ul să rămână valid.
+        $exactPayload = array_merge($basePayload, ['meta' => str_repeat(' ', $diff - 10)]);
+        $exactBody = json_encode($exactPayload);
+        // Ajustăm padding-ul ca lungimea finală să fie exact maxBodySize.
+        $padLen = $maxBodySize - strlen($exactBody);
+        if ($padLen > 0) {
+            // Înlocuim padding-ul cu spațiu de lungime corectă
+            $exactPayload['meta'] = str_repeat(' ', $padLen);
+            $exactBody = json_encode($exactPayload);
+        }
+        $bodyLen = strlen($exactBody);
         [$status10, $body10] = httpPost("$baseUrl/api/scanner/sync", $exactBody, $headers);
-        // La limita exacta, JSON-ul va fi valid, dar poate fi respins pentru alte motive (ex: schema invalida).
-        // Important: nu trebuie sa fie 413.
-        check('Body la limita exacta (2MB) -> nu 413', $status10 !== 413, "status=$status10");
+        $json10 = json_decode((string)$body10, true);
+        check('Body exact 2MB -> 200', $status10 === 200, "status=$status10 body_len=$bodyLen");
+        check('Body exact 2MB -> duplicate=false', ($json10['duplicate'] ?? null) === false, "body=$body10");
+        // Verificăm că scan_id-ul a fost persistat.
+        $scanExactCount = (int)(new PDO('sqlite:' . $dbPath))->query(
+            "SELECT COUNT(*) FROM scan_runs WHERE scan_id = 'scan-exact'"
+        )->fetchColumn();
+        check('scan_id exact a fost persistat', $scanExactCount === 1, "count=$scanExactCount");
     }
 } catch (\Throwable $e) {
     echo "Excepție: " . $e->getMessage() . "\n";

@@ -114,6 +114,7 @@ function createTempDb(): array
             UNIQUE(source_id, scan_id)
         );
     ");
+    $pdo->exec(file_get_contents(dirname(__DIR__) . '/database/migrations/002-resolver-columns.sql'));
     $pdo = null;
     return ['dir' => $dir, 'dbPath' => $dbPath];
 }
@@ -144,7 +145,12 @@ function makeValidPayload(array $overrides = []): array
             ],
         ],
     ];
-    return array_replace_recursive($base, $overrides);
+    $payload = array_replace_recursive($base, $overrides);
+    // 'channels' trebuie înlocuit integral, nu fuzionat (array_replace_recursive fuzionează listele).
+    if (array_key_exists('channels', $overrides)) {
+        $payload['channels'] = $overrides['channels'];
+    }
+    return $payload;
 }
 
 echo "Scanner Sync Endpoint Tests\n" . str_repeat("=", 40) . "\n\n";
@@ -554,7 +560,7 @@ $ctx = createTempDb();
 $auth = new ScannerAuthenticator($token);
 $conn = new Connection($ctx['dbPath']);
 $handler = new ScannerSyncHandler($auth, $conn);
-$payload1 = makeValidPayload(['channels' => [['source_channel_key' => 'ch-1', 'name' => 'Ch1']]]);
+$payload1 = makeValidPayload(['scan_id' => 'scan-initial', 'channels' => [['source_channel_key' => 'ch-1', 'name' => 'Ch1']]]);
 $handler->handle(Request::make('POST', '/api/scanner/sync', [], ['Authorization' => 'Bearer ' . $token], json_encode($payload1)));
 $payloadEmpty = makeValidPayload(['scan_id' => 'scan-empty', 'channels' => []]);
 $handler->handle(Request::make('POST', '/api/scanner/sync', [], ['Authorization' => 'Bearer ' . $token], json_encode($payloadEmpty)));

@@ -18,6 +18,9 @@ class PayloadValidator
     /** Limita pentru lungimea unui text. */
     const MAX_TEXT_LENGTH = 1000;
 
+    /** Interval maxim de reverificare acceptat (minute): o săptămână. */
+    const MAX_REFRESH_EVERY_MIN = 10080;
+
     /** Versiunea de schema suportată. */
     const SUPPORTED_SCHEMA_VERSION = 1;
 
@@ -169,6 +172,14 @@ class PayloadValidator
             }
         }
 
+        // Intervalul de reverificare setat în scanner (opțional, întreg 1..MAX).
+        if (array_key_exists('refresh_every_min', $channel) && $channel['refresh_every_min'] !== null) {
+            $refresh = $channel['refresh_every_min'];
+            if (!is_int($refresh) || $refresh < 1 || $refresh > self::MAX_REFRESH_EVERY_MIN) {
+                return "channels[$index].refresh_every_min invalid (întreg 1-" . self::MAX_REFRESH_EVERY_MIN . ").";
+            }
+        }
+
         // Streams.
         $streams = $channel['streams'] ?? [];
         if (!is_array($streams)) {
@@ -231,7 +242,7 @@ class PayloadValidator
             }
         }
 
-        foreach (['found_at', 'last_check', 'last_ok'] as $field) {
+        foreach (['found_at', 'last_check', 'last_ok', 'valid_until'] as $field) {
             if (array_key_exists($field, $stream) && $stream[$field] !== null) {
                 if (!is_string($stream[$field])) {
                     return "channels[$channelIndex].streams[$streamIndex].$field trebuie să fie string sau null.";

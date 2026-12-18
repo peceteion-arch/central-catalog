@@ -68,10 +68,25 @@ class ScannerSyncHandler
         try {
             $processor = new SyncProcessor($this->connection);
             $result = $processor->process($validated);
+            
+            if (isset($result['error']) && $result['error'] === 'database_locked') {
+                return Response::json(
+                    ['status' => 'error', 'error' => 'Server ocupat, reîncearcă mai târziu.'],
+                    503
+                );
+            }
         } catch (\Throwable $e) {
             return Response::json(
                 ['status' => 'error', 'error' => 'Eroare internă la salvarea datelor.'],
                 500
+            );
+        }
+
+        // Baza de date este blocată (SQLITE_BUSY) — nu e duplicat, e eroare controlată.
+        if (!empty($result['error']) && $result['error'] === 'database_locked') {
+            return Response::json(
+                ['status' => 'error', 'error' => 'Baza de date este blocată. Reîncercați mai târziu.'],
+                503
             );
         }
 
