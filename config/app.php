@@ -60,6 +60,21 @@ if ($secretsPath === false || !is_file($secretsPath)) {
 }
 $scannerToken = Config::loadScannerToken($secretsPath);
 
+// Cheia care protejează GET /playlist.m3u (diferită de tokenul scannerului).
+// Fără ea, endpointul de playlist este dezactivat.
+$playlistKey = Config::loadSecret($secretsPath, 'playlist_key');
+
+// Adresa publică folosită în linkurile din playlist (ex. https://e-redus.app).
+// Opțională: variabila de mediu PUBLIC_BASE_URL sau cheia public_base_url din secrets.php.
+$publicBaseUrl = getenv('PUBLIC_BASE_URL');
+if ($publicBaseUrl === false || trim($publicBaseUrl) === '') {
+    $publicBaseUrl = Config::loadSecret($secretsPath, 'public_base_url');
+}
+$publicBaseUrl = is_string($publicBaseUrl) ? rtrim(trim($publicBaseUrl), '/') : null;
+if ($publicBaseUrl !== null && preg_match('#^https?://[A-Za-z0-9.\-]+(:\d{1,5})?$#', $publicBaseUrl) !== 1) {
+    $publicBaseUrl = null;
+}
+
 return [
     'env'            => $appEnv,
     'base_path'      => $baseDir,
@@ -68,4 +83,6 @@ return [
     'log_dir'        => $logDir,
     'log_file'       => $logDir . '/app.log',
     'scanner_token'  => $scannerToken,
+    'playlist_key'   => $playlistKey,
+    'public_base_url' => $publicBaseUrl,
 ];

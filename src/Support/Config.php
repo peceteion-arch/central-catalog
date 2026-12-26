@@ -65,6 +65,17 @@ class Config
      */
     public static function loadScannerToken(string $path): ?string
     {
+        return self::loadSecret($path, 'scanner_token');
+    }
+
+    /**
+     * Citește o valoare text din fișierul de secrete (return [...]).
+     * Valoarea trebuie să fie un șir nevid, fără spații sau caractere de control.
+     *
+     * @return string|null Valoarea validată sau null (fișier lipsă, cheie lipsă, valoare invalidă).
+     */
+    public static function loadSecret(string $path, string $key): ?string
+    {
         if (!is_file($path)) {
             return null;
         }
@@ -74,12 +85,12 @@ class Config
 
             if (
                 is_array($secrets)
-                && array_key_exists('scanner_token', $secrets)
-                && is_string($secrets['scanner_token'])
-                && $secrets['scanner_token'] !== ''
-                && preg_match('/[\x00-\x20\x7F]/', $secrets['scanner_token']) === 0
+                && array_key_exists($key, $secrets)
+                && is_string($secrets[$key])
+                && $secrets[$key] !== ''
+                && preg_match('/[\x00-\x20\x7F]/', $secrets[$key]) === 0
             ) {
-                return $secrets['scanner_token'];
+                return $secrets[$key];
             }
         } catch (\Throwable $e) {
             return null;

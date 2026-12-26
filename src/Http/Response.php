@@ -26,6 +26,9 @@ class Response
     /** @var bool Răspuns fără corp (ex.: redirect). */
     private $emptyBody = false;
 
+    /** @var string|null Corp text brut (ex.: playlist M3U); dacă e setat, înlocuiește JSON-ul. */
+    private $rawBody = null;
+
     public function __construct(int $status = 200, array $payload = [], array $headers = [])
     {
         $this->status  = $status;
@@ -41,6 +44,19 @@ class Response
     public static function json(array $payload, int $status = 200, array $headers = []): self
     {
         return new self($status, $payload, $headers);
+    }
+
+    /**
+     * Răspuns text (nu JSON), ex. playlist M3U.
+     *
+     * @param array<string, string> $headers
+     */
+    public static function text(string $body, string $contentType, int $status = 200, array $headers = []): self
+    {
+        $response = new self($status, [], array_merge(['Content-Type' => $contentType], $headers));
+        $response->rawBody = $body;
+
+        return $response;
     }
 
     /**
@@ -111,6 +127,10 @@ class Response
     {
         if ($this->emptyBody) {
             return '';
+        }
+
+        if ($this->rawBody !== null) {
+            return $this->rawBody;
         }
 
         $flags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES;

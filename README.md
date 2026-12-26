@@ -230,6 +230,26 @@ repository-ului), fișierul este teoretic accesibil la
 Folosiți exclusiv document root pe `public/` (opțiunea A) sau plasați
 repository-ul în afara `public_html` (opțiunea B).
 
+## Playlist master (`/playlist.m3u`)
+
+Linkul stabil `/iptv/<public_id>.m3u8` face doar redirect 302 spre streamul curent și **nu
+poate transporta refererul**; multe CDN-uri răspund 403 fără el. De aceea playerul trebuie să
+primească refererul din playlist (`#EXTVLCOPT:http-referrer=...`). Playlistul se generează la
+cerere:
+
+```
+GET /playlist.m3u?key=<playlist_token>
+```
+
+- Cheia se pune în `config/secrets.php` (vezi `config/secrets.example.php`), minimum 16 caractere,
+  fără spații. **Fără `playlist_token` endpointul este dezactivat (404).**
+- Linkurile din playlist folosesc `PUBLIC_BASE_URL` (ex. `https://tv.exemplu.ro`); dacă lipsește,
+  se deduce din headerul `Host` al cererii.
+- Intră canalele văzute de scanner, din surse active. Refererul e cel al streamului ales acum
+  (aceeași alegere ca la redirect). Un canal fără stream utilizabil apare fără referer; după ce
+  scannerul îl reîmprospătează, descarcă din nou playlistul.
+- Test: `php tests/playlist.php`.
+
 ## Ce NU este implementat încă
 
 Această etapă nu include:
@@ -241,7 +261,7 @@ Această etapă nu include:
 - endpoint-ul `/api/scanner/sync`;
 - procesare payload Python;
 - idempotency, scan ID;
-- playlist M3U, stream proxy, VOD/catch-up;
+- stream proxy, VOD/catch-up;
 - interfață web de administrare.
 
 Acestea sunt etape separate, după ce fundação se stabilește.

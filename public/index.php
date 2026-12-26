@@ -27,6 +27,7 @@ spl_autoload_register(function (string $class) use ($baseDir): void {
     }
 });
 
+use CentralCatalog\Catalog\PlaylistHandler;
 use CentralCatalog\Catalog\ResolveHandler;
 use CentralCatalog\Catalog\StreamResolver;
 use CentralCatalog\Catalog\WantedHandler;
@@ -117,6 +118,17 @@ $router->register('GET', '/api/scanner/wanted', function (Request $req) use ($db
     $authenticator = new ScannerAuthenticator($config->get('scanner_token'));
 
     return (new WantedHandler($authenticator, $connection))->handle($req);
+});
+
+// Playlist master: GET /playlist.m3u?key=<playlist_key>[&source=..][&all=1]
+$router->register('GET', '/playlist.m3u', function (Request $req) use ($dbAvailable, $config): Response {
+    if (!$dbAvailable) {
+        return Response::serviceUnavailable('Baza de date nu este disponibilă.');
+    }
+
+    $connection = new Connection($config->get('db_path'));
+
+    return (new PlaylistHandler($connection, $config->get('playlist_key'), $config->get('public_base_url')))->handle($req);
 });
 
 // Link stabil per canal: /iptv/<public_id>.m3u8 -> 302 spre streamul curent.
