@@ -115,6 +115,7 @@ function createTempDb(): array
         );
     ");
     $pdo->exec(file_get_contents(dirname(__DIR__) . '/database/migrations/002-resolver-columns.sql'));
+    $pdo->exec(file_get_contents(dirname(__DIR__) . '/database/migrations/003-source-channel-identity.sql'));
     $pdo = null;
     return ['dir' => $dir, 'dbPath' => $dbPath];
 }

@@ -101,19 +101,30 @@ class PayloadValidator
             return "Prea multe canale (max " . self::MAX_CHANNELS . ").";
         }
 
-        // Verificăm duplicatele source_channel_key în cadrul aceleiași surse și al aceleiași payload.
-        $seenKeys = [];
+        // Identitatea unui canal este source_channel_id (UUID). Aceeași source_channel_key poate
+        // apărea de mai multe ori doar dacă toate acele canale au UUID; altfel ar fi ambiguu.
+        $seenKeys = [];   // cheie => true dacă vreun canal cu ea nu are UUID
+        $seenIds = [];
         $streamCount = 0;
         foreach ($channels as $index => $channel) {
-            $key = $channel['source_channel_key'] ?? '';
-            if ($key !== '' && isset($seenKeys[$key])) {
-                return "channels[$index].source_channel_key duplicat în acest payload.";
-            }
-            $seenKeys[$key] = true;
-
             $result = self::validateChannel($channel, $index);
             if (is_string($result)) {
                 return $result;
+            }
+
+            $key = $channel['source_channel_key'];
+            $legacy = !array_key_exists('source_channel_id', $channel);
+            if (isset($seenKeys[$key]) && ($legacy || $seenKeys[$key])) {
+                return "channels[$index].source_channel_key duplicat în acest payload.";
+            }
+            $seenKeys[$key] = $legacy;
+
+            if (!$legacy) {
+                $id = strtolower($channel['source_channel_id']);
+                if (isset($seenIds[$id])) {
+                    return "channels[$index].source_channel_id duplicat în acest payload.";
+                }
+                $seenIds[$id] = true;
             }
             $streamCount += count($result);
             if ($streamCount > self::MAX_STREAMS_PER_CHANNEL * self::MAX_CHANNELS) {
@@ -147,6 +158,15 @@ class PayloadValidator
 
         if (strlen($channel['source_channel_key']) > 200) {
             return "channels[$index].source_channel_key prea lung.";
+        }
+        // Opțional în perioada de tranziție; dacă există, trebuie să fie UUID v4.
+        if (array_key_exists('source_channel_id', $channel)
+            && (!is_string($channel['source_channel_id'])
+                || preg_match(
+                    '/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iD',
+                    $channel['source_channel_id']
+                ) !== 1)) {
+            return "channels[$index].source_channel_id invalid (UUID v4).";
         }
         if (strlen($channel['name']) > self::MAX_TEXT_LENGTH) {
             return "channels[$index].name prea lung.";

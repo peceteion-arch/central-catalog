@@ -96,6 +96,7 @@ try {
     $pdo->exec("CREATE TABLE IF NOT EXISTS source_streams (id INTEGER PRIMARY KEY AUTOINCREMENT, source_channel_id INTEGER, url TEXT, referer TEXT, status TEXT, detail TEXT, found_at TEXT, last_check TEXT, last_ok TEXT, created_at TEXT, updated_at TEXT);");
     $pdo->exec("CREATE TABLE IF NOT EXISTS scan_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, source_id INTEGER, scan_id TEXT, schema_version INTEGER, scanner_version TEXT, started_at TEXT, finished_at TEXT, received_at TEXT, channel_count INTEGER, stream_count INTEGER, created_at TEXT, UNIQUE(source_id, scan_id));");
     $pdo->exec(file_get_contents(dirname(__DIR__) . '/database/migrations/002-resolver-columns.sql'));
+    $pdo->exec(file_get_contents(dirname(__DIR__) . '/database/migrations/003-source-channel-identity.sql'));
     $pdo = null;
 
     $token = 'integration-test-token';

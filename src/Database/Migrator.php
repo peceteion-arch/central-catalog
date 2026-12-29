@@ -134,10 +134,28 @@ class Migrator
         }
 
         $pdo = $this->connection->getPdo();
+
+        // Reconstruirea unui tabel referit de chei străine cere foreign_keys = OFF, iar
+        // PRAGMA-ul nu are efect în interiorul unei tranzacții.
+        $disableForeignKeys = preg_match('/^-- migrator: foreign_keys=off\s*$/m', $sql) === 1;
+        $previousForeignKeys = 0;
+        if ($disableForeignKeys) {
+            $previousForeignKeys = (int)$pdo->query('PRAGMA foreign_keys')->fetchColumn();
+            $pdo->exec('PRAGMA foreign_keys = OFF');
+        }
+
         try {
             $pdo->beginTransaction();
 
+            $violationsBefore = $disableForeignKeys ? $this->foreignKeyViolations($pdo) : [];
+
             $pdo->exec($sql);
+
+            // Migrarea nu are voie să rupă nicio relație (cele deja rupte nu o blochează).
+            if ($disableForeignKeys
+                && array_diff($this->foreignKeyViolations($pdo), $violationsBefore) !== []) {
+                throw new RuntimeException('Migrarea ar lăsa chei străine invalide.');
+            }
 
             $stmt = $pdo->prepare("INSERT INTO {$this->migrationTable} (version) VALUES (:version)");
             $stmt->execute([':version' => $version]);
@@ -148,6 +166,19 @@ class Migrator
                 $pdo->rollBack();
             }
             throw new RuntimeException("Migrația '$version' a eșuat: " . $e->getMessage(), 0, $e);
+        } finally {
+            if ($disableForeignKeys) {
+                $pdo->exec('PRAGMA foreign_keys = ' . $previousForeignKeys);
+            }
         }
+    }
+
+    /** @return string[] rândurile din PRAGMA foreign_key_check, serializate */
+    private function foreignKeyViolations(PDO $pdo): array
+    {
+        return array_map(
+            'serialize',
+            $pdo->query('PRAGMA foreign_key_check')->fetchAll(PDO::FETCH_NUM)
+        );
     }
 }

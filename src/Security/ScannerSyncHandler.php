@@ -97,6 +97,8 @@ class ScannerSyncHandler
             'duplicate'        => $result['duplicate'],
             'channels_received' => $result['channels_received'],
             'streams_received'  => $result['streams_received'],
-        ], 200);
+        ] + (isset($result['ambiguous_channels'])
+            ? ['ambiguous_channels' => $result['ambiguous_channels']]
+            : []), 200);
     }
 }

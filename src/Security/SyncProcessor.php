@@ -64,18 +64,23 @@ class SyncProcessor
             $sourceId = $this->upsertSource($pdo, $data['source']);
 
             // 3. Procesăm canalele.
+            // Întâi toate asocierile, apoi scrierile: rezultatul nu depinde de ordinea canalelor.
+            [$matches, $protectedIds] = $this->matchChannels($pdo, $sourceId, $data['channels']);
+
             $totalStreams = 0;
-            $channelKeys = [];
-            foreach ($data['channels'] as $channel) {
-                $streamCount = $this->processChannel($pdo, $sourceId, $channel);
-                $totalStreams += $streamCount;
-                $channelKeys[] = $channel['source_channel_key'];
+            $ambiguous = 0;
+            $seenAssocIds = $protectedIds;
+            foreach ($data['channels'] as $index => $channel) {
+                if ($matches[$index] === false) {
+                    $ambiguous++;
+                    continue;
+                }
+                $seenAssocIds[] = $this->processChannel($pdo, $sourceId, $channel, $matches[$index]);
+                $totalStreams += count($channel['streams'] ?? []);
             }
 
-            // 4. Marcăm canalele lipsă pentru această sursă.
-            // Dacă payloadul are zero canale, marcăm toate asocierile existente ca lipsă.
-            // Alteori, marcăm doar canalele care nu mai apar în payload.
-            $this->markMissingChannels($pdo, $sourceId, $channelKeys, count($data['channels']) === 0);
+            // 4. Marcăm ca lipsă asocierile sursei care nu au fost regăsite în payload.
+            $this->markMissingChannels($pdo, $sourceId, $seenAssocIds);
 
             // 5. Înregistram scan_run.
             try {
@@ -108,7 +113,7 @@ class SyncProcessor
                 'scan_id' => $scanId,
                 'channels_received' => count($data['channels']),
                 'streams_received' => $totalStreams,
-            ];
+            ] + ($ambiguous > 0 ? ['ambiguous_channels' => $ambiguous] : []);
         } catch (\PDOException $e) {
             if ($txActive) {
                 @$pdo->exec('ROLLBACK');
@@ -162,45 +167,128 @@ class SyncProcessor
     }
 
     /**
+     * Găsește asocierea fiecărui canal din payload.
+     *
+     * Cu UUID: (source_id, source_channel_id); altfel asocierea legacy fără UUID cu aceeași
+     * cheie, care primește UUID-ul; altfel canal nou.
+     * Fără UUID (payload legacy): cheia locală, numai dacă indică o singură asociere.
+     *
+     * @return array{0: array<int, array<string, mixed>|null|false>, 1: int[]}
+     *         [index canal => asociere | null (nouă) | false (ambiguu, se ignoră)],
+     *         id-urile asocierilor ambigue, care nu trebuie marcate lipsă.
+     */
+    private function matchChannels(\PDO $pdo, int $sourceId, array $channels): array
+    {
+        $byUuid = $pdo->prepare(
+            'SELECT id, channel_id FROM source_channels WHERE source_id = ? AND source_channel_id = ?'
+        );
+        $legacyByKey = $pdo->prepare(
+            'SELECT id, channel_id FROM source_channels
+              WHERE source_id = ? AND source_channel_key = ? AND source_channel_id IS NULL'
+        );
+        $anyByKey = $pdo->prepare(
+            'SELECT id, channel_id FROM source_channels WHERE source_id = ? AND source_channel_key = ?'
+        );
+
+        $matches = [];
+        $claimed = [];
+        $protectedIds = [];
+        $newKeys = [];   // cheie => câte canale cu UUID necunoscut o folosesc
+
+        // 1. Potrivirile exacte după UUID au prioritate.
+        foreach ($channels as $index => $channel) {
+            $matches[$index] = null;
+            if (!isset($channel['source_channel_id'])) {
+                continue;
+            }
+            $byUuid->execute([$sourceId, strtolower($channel['source_channel_id'])]);
+            $row = $byUuid->fetch();
+            $byUuid->closeCursor();
+            if ($row) {
+                $matches[$index] = $row;
+                $claimed[$row['id']] = true;
+            } else {
+                $key = $channel['source_channel_key'];
+                $newKeys[$key] = ($newKeys[$key] ?? 0) + 1;
+            }
+        }
+
+        // 2. Restul, după cheia locală.
+        foreach ($channels as $index => $channel) {
+            if ($matches[$index] !== null) {
+                continue;
+            }
+            $key = $channel['source_channel_key'];
+
+            if (isset($channel['source_channel_id'])) {
+                // Dacă doi pretendenți au aceeași cheie, niciunul nu moștenește canalul vechi.
+                if ($newKeys[$key] === 1) {
+                    $legacyByKey->execute([$sourceId, $key]);
+                    $matches[$index] = $legacyByKey->fetch() ?: null;
+                    $legacyByKey->closeCursor();
+                }
+                continue;
+            }
+
+            $anyByKey->execute([$sourceId, $key]);
+            $rows = array_values(array_filter(
+                $anyByKey->fetchAll(),
+                static function (array $row) use ($claimed): bool {
+                    return !isset($claimed[$row['id']]);
+                }
+            ));
+            if (count($rows) === 1) {
+                $matches[$index] = $rows[0];
+            } elseif (count($rows) > 1) {
+                $matches[$index] = false;
+                foreach ($rows as $row) {
+                    $protectedIds[] = (int)$row['id'];
+                }
+            }
+        }
+
+        return [$matches, $protectedIds];
+    }
+
+    /**
      * Procesează un canal: creează/actualizează canal central, asociere și streamuri.
      *
-     * @return int Numărul de streamuri procesate.
+     * @param array<string, mixed>|null $assoc Asocierea găsită sau null pentru una nouă.
+     * @return int id-ul asocierii (source_channels.id).
      */
-    private function processChannel(\PDO $pdo, int $sourceId, array $channel): int
+    private function processChannel(\PDO $pdo, int $sourceId, array $channel, ?array $assoc): int
     {
         $channelKey = $channel['source_channel_key'];
+        $uuid = isset($channel['source_channel_id']) ? strtolower($channel['source_channel_id']) : null;
         $now = gmdate('Y-m-d H:i:s');
         $embedUrl = $channel['embed_url'] ?? null;
         $refreshEveryMin = isset($channel['refresh_every_min']) ? (int)$channel['refresh_every_min'] : null;
 
-        // 1. Căutăm asocierea existentă pentru (source_id, source_channel_key).
-        $stmt = $pdo->prepare('SELECT id, channel_id FROM source_channels WHERE source_id = ? AND source_channel_key = ?');
-        $stmt->execute([$sourceId, $channelKey]);
-        $assoc = $stmt->fetch();
-
         if ($assoc) {
             // Asocierea există: actualizăm canalul central legat de ea și asocierea.
+            $assocId = (int)$assoc['id'];
             $channelId = (int)$assoc['channel_id'];
             $this->updateCentralChannel($pdo, $channelId, $channel);
 
+            // COALESCE: un payload legacy nu șterge UUID-ul deja atașat.
             $stmt = $pdo->prepare(
-                'UPDATE source_channels SET embed_url = ?, last_seen_at = ?, missing_since = NULL, refresh_every_min = ?, updated_at = datetime(\'now\', \'utc\') WHERE id = ?'
+                'UPDATE source_channels SET source_channel_key = ?, source_channel_id = COALESCE(?, source_channel_id), embed_url = ?, last_seen_at = ?, missing_since = NULL, refresh_every_min = ?, updated_at = datetime(\'now\', \'utc\') WHERE id = ?'
             );
-            $stmt->execute([$embedUrl, $now, $refreshEveryMin, $assoc['id']]);
+            $stmt->execute([$channelKey, $uuid, $embedUrl, $now, $refreshEveryMin, $assocId]);
         } else {
             // Asocierea nu există: creăm canalul central și asocierea.
             $channelId = $this->createCentralChannel($pdo, $channel);
 
             $stmt = $pdo->prepare(
-                'INSERT INTO source_channels (source_id, channel_id, source_channel_key, embed_url, last_seen_at, missing_since, refresh_every_min) VALUES (?, ?, ?, ?, ?, NULL, ?)'
+                'INSERT INTO source_channels (source_id, channel_id, source_channel_key, source_channel_id, embed_url, last_seen_at, missing_since, refresh_every_min) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)'
             );
-            $stmt->execute([$sourceId, $channelId, $channelKey, $embedUrl, $now, $refreshEveryMin]);
+            $stmt->execute([$sourceId, $channelId, $channelKey, $uuid, $embedUrl, $now, $refreshEveryMin]);
+            $assocId = (int)$pdo->lastInsertId();
         }
 
         // 3. Procesăm streamurile.
-        $streams = $channel['streams'] ?? [];
-        foreach ($streams as $stream) {
-            $this->upsertStream($pdo, $sourceId, $channelKey, $stream, $refreshEveryMin);
+        foreach ($channel['streams'] ?? [] as $stream) {
+            $this->upsertStream($pdo, $assocId, $stream, $refreshEveryMin);
         }
 
         // Scannerul a tratat canalul (a trimis starea lui actuală): cererea de
@@ -209,7 +297,7 @@ class SyncProcessor
         $stmt = $pdo->prepare('UPDATE channels SET needs_refresh = 0 WHERE id = ? AND needs_refresh = 1');
         $stmt->execute([$channelId]);
 
-        return count($streams);
+        return $assocId;
     }
 
     /**
@@ -246,7 +334,7 @@ class SyncProcessor
     /**
      * Creează sau actualizează un stream.
      */
-    private function upsertStream(\PDO $pdo, int $sourceId, string $channelKey, array $stream, ?int $refreshEveryMin = null): void
+    private function upsertStream(\PDO $pdo, int $assocId, array $stream, ?int $refreshEveryMin = null): void
     {
         $url = $stream['url'];
         $referer = $stream['referer'] ?? null;
@@ -257,34 +345,21 @@ class SyncProcessor
         $lastOk = $stream['last_ok'] ?? null;
         $validUntil = self::computeValidUntil($stream, $refreshEveryMin);
 
-        // Caută streamul existent prin (source_channel_id, url).
-        $stmt = $pdo->prepare(
-            'SELECT sc.id AS sc_id, ss.id AS stream_id FROM source_channels sc
-             JOIN source_streams ss ON ss.source_channel_id = sc.id
-             WHERE sc.source_id = ? AND sc.source_channel_key = ? AND ss.url = ?'
-        );
-        $stmt->execute([$sourceId, $channelKey, $url]);
+        // Caută streamul existent prin (source_channel_id = id-ul asocierii, url).
+        $stmt = $pdo->prepare('SELECT id FROM source_streams WHERE source_channel_id = ? AND url = ?');
+        $stmt->execute([$assocId, $url]);
         $row = $stmt->fetch();
 
         if ($row) {
             $stmt = $pdo->prepare(
                 'UPDATE source_streams SET referer = ?, status = ?, detail = ?, found_at = ?, last_check = ?, last_ok = ?, valid_until = ?, updated_at = datetime(\'now\', \'utc\') WHERE id = ?'
             );
-            $stmt->execute([$referer, $status, $detail, $foundAt, $lastCheck, $lastOk, $validUntil, $row['stream_id']]);
+            $stmt->execute([$referer, $status, $detail, $foundAt, $lastCheck, $lastOk, $validUntil, $row['id']]);
         } else {
-            // Obține source_channel_id.
-            $stmt = $pdo->prepare('SELECT id FROM source_channels WHERE source_id = ? AND source_channel_key = ?');
-            $stmt->execute([$sourceId, $channelKey]);
-            $scRow = $stmt->fetch();
-            if (!$scRow) {
-                throw new \RuntimeException('Associere canal inexistentă.');
-            }
-            $scId = (int)$scRow['id'];
-
             $stmt = $pdo->prepare(
                 'INSERT INTO source_streams (source_channel_id, url, referer, status, detail, found_at, last_check, last_ok, valid_until) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
             );
-            $stmt->execute([$scId, $url, $referer, $status, $detail, $foundAt, $lastCheck, $lastOk, $validUntil]);
+            $stmt->execute([$assocId, $url, $referer, $status, $detail, $foundAt, $lastCheck, $lastOk, $validUntil]);
         }
     }
 
@@ -330,27 +405,22 @@ class SyncProcessor
     }
 
     /**
-     * Marchează ca lipsă canalele asocierilor sursei care nu mai apar.
+     * Marchează ca lipsă asocierile sursei care nu au fost regăsite în payload.
+     *
+     * Se compară id-urile asocierilor potrivite (după UUID, respectiv după cheie la payloadurile
+     * legacy), deci două asocieri cu aceeași cheie sunt tratate separat.
+     *
+     * @param int[] $seenAssocIds listă goală = toate asocierile sursei lipsesc.
      */
-    private function markMissingChannels(\PDO $pdo, int $sourceId, array $currentKeys, bool $forceAll = false): void
+    private function markMissingChannels(\PDO $pdo, int $sourceId, array $seenAssocIds): void
     {
-        if (empty($currentKeys) || $forceAll) {
-            // Dacă payloadul are zero canale sau forțăm, marcăm toate asocierile acestei surse ca lipsă.
-            $stmt = $pdo->prepare(
-                "UPDATE source_channels SET missing_since = datetime('now', 'utc')
-                 WHERE source_id = ? AND missing_since IS NULL"
-            );
-            $stmt->execute([$sourceId]);
-            return;
+        $sql = "UPDATE source_channels SET missing_since = datetime('now', 'utc')
+                WHERE source_id = ? AND missing_since IS NULL";
+        if ($seenAssocIds !== []) {
+            $sql .= ' AND id NOT IN (' . implode(',', array_fill(0, count($seenAssocIds), '?')) . ')';
         }
-
-        $placeholders = implode(',', array_fill(0, count($currentKeys), '?'));
-        $stmt = $pdo->prepare(
-            "UPDATE source_channels SET missing_since = datetime('now', 'utc')
-             WHERE source_id = ? AND source_channel_key NOT IN ($placeholders) AND missing_since IS NULL"
-        );
-        $params = array_merge([$sourceId], $currentKeys);
-        $stmt->execute($params);
+        $stmt = $pdo->prepare($sql);
+        $stmt->execute(array_merge([$sourceId], $seenAssocIds));
     }
 
     /**
