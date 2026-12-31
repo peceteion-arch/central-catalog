@@ -27,6 +27,7 @@ spl_autoload_register(function (string $class) use ($baseDir): void {
     }
 });
 
+use CentralCatalog\Auth\RegistrationHandler;
 use CentralCatalog\Catalog\PlaylistHandler;
 use CentralCatalog\Catalog\ResolveHandler;
 use CentralCatalog\Catalog\StreamResolver;
@@ -144,6 +145,25 @@ $resolveRoute = function (Request $req, array $matches) use ($dbAvailable, $conf
 };
 $router->registerPattern('GET', '#^/iptv/([a-f0-9]{16})\.m3u8$#', $resolveRoute);
 $router->registerPattern('HEAD', '#^/iptv/([a-f0-9]{16})\.m3u8$#', $resolveRoute);
+
+// Creare cont doar cu invitație: GET/POST /register.
+$registerRoute = function (Request $req) use ($dbAvailable, $config, $env): Response {
+    if (!$dbAvailable) {
+        return Response::serviceUnavailable('Baza de date nu este disponibilă.');
+    }
+
+    $secure = !in_array(strtolower((string)($_SERVER['HTTPS'] ?? '')), ['', 'off'], true)
+        || strtolower((string)$req->getHeader('X-Forwarded-Proto')) === 'https';
+
+    return (new RegistrationHandler(
+        new Connection($config->get('db_path')),
+        (string)($_SERVER['REMOTE_ADDR'] ?? ''),
+        $secure,
+        $env === 'production'
+    ))->handle($req);
+};
+$router->register('GET', '/register', $registerRoute);
+$router->register('POST', '/register', $registerRoute);
 
 // --- 5. Dispatch ---
 $request = Request::fromGlobals();

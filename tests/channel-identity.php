@@ -148,7 +148,7 @@ $snapshot = static function (Connection $c) use ($columns): array {
 $before = $snapshot($c);
 $executed = (new Migrator($c, $baseDir . '/database/migrations'))->migrate();
 
-check('se aplică doar 003', $executed === ['003-source-channel-identity']);
+check('se aplică 003 și migrațiile ulterioare', $executed === ['003-source-channel-identity', '004-invitations']);
 check('asocieri, streamuri și canale identice (id-uri, public_id)', $snapshot($c) === $before);
 check('UUID este NULL pe rândurile existente', rows($c, 'SELECT COUNT(*) n FROM source_channels WHERE source_channel_id IS NULL')[0]['n'] == 3);
 check('foreign_key_check curat', rows($c, 'PRAGMA foreign_key_check') === []);

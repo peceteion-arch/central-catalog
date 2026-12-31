@@ -250,6 +250,22 @@ GET /playlist.m3u?key=<playlist_token>
   scannerul îl reîmprospătează, descarcă din nou playlistul.
 - Test: `php tests/playlist.php`.
 
+## Invitații și creare cont (`/register`)
+
+Nu există înregistrare publică: contul se creează doar cu un cod generat de administrator.
+
+```powershell
+E:\RUN\php80\php.exe database\migrate.php
+E:\RUN\php80\php.exe database\invites.php generate --days=7
+E:\RUN\php80\php.exe database\invites.php list
+E:\RUN\php80\php.exe database\invites.php revoke 3
+```
+
+- În producție (`APP_ENV=production`) pagina cere HTTPS.
+- Limită: 5 încercări nereușite / 15 minute / adresă IP.
+- Nu există încă login sau resetare de parolă.
+- Test: `php tests/invitations.php`.
+
 ## Ce NU este implementat încă
 
 Această etapă nu include:
